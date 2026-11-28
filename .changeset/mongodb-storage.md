@@ -1,0 +1,5 @@
+---
+"@puppi/adapter-mongodb": minor
+---
+
+Add the MongoDB storage adapter. One materialization is one collection. The connection string and an optional CA are secrets. A write upserts each row and deletes documents that write no longer contains.
