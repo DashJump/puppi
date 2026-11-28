@@ -1,0 +1,49 @@
+{
+  "name": "@puppi/adapter-mysql",
+  "version": "0.1.0",
+  "description": "Storage adapter for MySQL. One materialization is one table.",
+  "homepage": "https://github.com/DashJump/puppi",
+  "bugs": {
+    "url": "https://github.com/DashJump/puppi/issues"
+  },
+  "license": "Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/DashJump/puppi.git",
+    "directory": "connectors/mysql"
+  },
+  "files": [
+    "dist",
+    "README.md"
+  ],
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p test/tsconfig.json",
+    "test": "vp test run --config ../../vite.config.ts"
+  },
+  "dependencies": {
+    "@puppi/adapter-storage": "workspace:*",
+    "@puppi/sdk": "workspace:*",
+    "mysql2": "3.24.6"
+  },
+  "devDependencies": {
+    "@puppi/conformance": "workspace:*",
+    "typescript": "^5.6.3",
+    "vite-plus": "catalog:"
+  },
+  "engines": {
+    "node": ">=26"
+  }
+}
