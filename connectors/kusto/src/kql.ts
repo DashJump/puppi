@@ -1,0 +1,85 @@
+/**
+ * KQL for the table commands `write` and `drop` run.
+ */
+
+import { baseType, PAGE_MARK, pageIndexRef, parseStorageRef } from "@puppi/adapter-storage";
+import type { Column } from "@puppi/sdk";
+
+/** Streaming ingest accepts a mapping name. The same name is created on the incoming table. */
+export const MAPPING_NAME = "puppi";
+
+export function quoteIdent(name: string): string {
+  return `['${name.replaceAll("'", "''")}']`;
+}
+
+export function quoteString(value: string): string {
+  return `'${value.replaceAll("'", "''")}'`;
+}
+
+function kustoType(declared: string): string {
+  switch (baseType(declared)) {
+    case "integer":
+      return "long";
+    case "float":
+      return "real";
+    case "boolean":
+      return "bool";
+    case "json":
+      return "dynamic";
+    default:
+      return "string";
+  }
+}
+
+/** JSONPath that names one property, including names that are not bare identifiers. */
+function jsonPath(name: string): string {
+  return `$['${name.replaceAll("\\", "\\\\").replaceAll("'", "\\'")}']`;
+}
+
+export function createTable(name: string, columns: readonly Column[]): string {
+  const defs =
+    columns.length === 0
+      ? `${quoteIdent("_empty")}:bool`
+      : columns.map((column) => `${quoteIdent(column.name)}:${kustoType(column.type)}`).join(", ");
+
+  return `.create table ${quoteIdent(name)} (${defs})`;
+}
+
+export function createMapping(name: string, columns: readonly Column[]): string {
+  const mapping = columns.map((column) => ({
+    column: column.name,
+    path: jsonPath(column.name),
+    datatype: kustoType(column.type),
+  }));
+
+  return `.create-or-alter table ${quoteIdent(name)} ingestion json mapping "${MAPPING_NAME}" ${quoteString(JSON.stringify(mapping))}`;
+}
+
+export function dropTable(name: string): string {
+  return `.drop table ${quoteIdent(name)} ifexists`;
+}
+
+export function renameTable(from: string, to: string): string {
+  return `.rename table ${quoteIdent(from)} to ${quoteIdent(to)}`;
+}
+
+/** One command, so the previous table stays until the incoming table takes its name. */
+export function swapTables(live: string, previous: string, incoming: string): string {
+  return `.rename tables ${quoteIdent(live)} to ${quoteIdent(previous)}, ${quoteIdent(incoming)} to ${quoteIdent(live)}`;
+}
+
+export function showTable(name: string): string {
+  return `.show tables | where TableName == ${quoteString(name)} | project TableName`;
+}
+
+/** Page tables for one materialization, plus a hashed page index that the prefix misses. */
+export function showRelated(storageRef: string): string {
+  const { prefix, name } = parseStorageRef(storageRef);
+  const pagePrefix = `${prefix}.${name}${PAGE_MARK}`;
+
+  return `.show tables | where TableName startswith ${quoteString(pagePrefix)} or TableName == ${quoteString(pageIndexRef(storageRef))} | project TableName`;
+}
+
+export function readQuery(name: string): string {
+  return quoteIdent(name);
+}

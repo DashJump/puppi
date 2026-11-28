@@ -1,0 +1,30 @@
+[
+  {
+    "FrameType": "DataSetHeader",
+    "IsProgressive": false,
+    "Version": "v2.0"
+  },
+  {
+    "FrameType": "DataTable",
+    "TableId": 0,
+    "TableName": "PrimaryResult",
+    "TableKind": "PrimaryResult",
+    "Columns": [
+      { "ColumnName": "id", "ColumnType": "string" },
+      { "ColumnName": "n", "ColumnType": "long" },
+      { "ColumnName": "f", "ColumnType": "real" },
+      { "ColumnName": "ok", "ColumnType": "bool" },
+      { "ColumnName": "tags", "ColumnType": "dynamic" },
+      { "ColumnName": "nothing", "ColumnType": "string" }
+    ],
+    "Rows": [
+      ["a", 7, 1.5, true, ["x"], null],
+      ["b", "9007199254740993", 2, false, { "k": 1 }, null]
+    ]
+  },
+  {
+    "FrameType": "DataSetCompletion",
+    "HasErrors": false,
+    "Cancelled": false
+  }
+]
