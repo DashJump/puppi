@@ -1,8 +1,8 @@
 /**
- * `@puppi/adapter-filesystem`: Parquet under a local root directory. The
- * binding's config names `root`; the storage ref `<prefix>.<name>` becomes
- * `<root>/<prefix>/<name>.parquet`. Everything about rows, schemas and
- * digests is the storage base's; this package only moves bytes.
+ * `@puppi/adapter-filesystem`: Parquet under the binding's `root` directory
+ * on the machine that runs the attempt. The storage ref `<prefix>.<name>`
+ * becomes `<root>/<prefix>/<name>.parquet`. Everything about rows, schemas
+ * and digests is the storage base's; this package only moves bytes.
  */
 
 import { randomUUID } from "node:crypto";
