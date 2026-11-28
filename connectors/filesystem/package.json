@@ -1,7 +1,7 @@
 {
   "name": "@puppi/adapter-filesystem",
   "version": "0.1.2",
-  "description": "Parquet files under a local root directory.",
+  "description": "Parquet files under a directory on the machine that runs the attempt.",
   "homepage": "https://github.com/DashJump/puppi",
   "bugs": {
     "url": "https://github.com/DashJump/puppi/issues"
