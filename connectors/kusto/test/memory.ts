@@ -18,13 +18,17 @@ export class MemoryKusto implements KustoDriver {
   async query(database: string, kql: string): Promise<Row[]> {
     this.calls.push({ kind: "query", database, text: kql });
 
-    const [name, ...rest] = idents(kql);
+    let parsed: Scanned;
 
-    if (!name || rest.length > 0 || kql !== `['${name.replaceAll("'", "''")}']`) {
-      throw new Error(`unsupported query: ${kql}`);
+    try {
+      parsed = scanIdent(kql, 0);
+    } catch (error) {
+      throw new Error(`unsupported query: ${kql}`, { cause: error });
     }
 
-    return this.rows(name);
+    if (parsed.end !== kql.length) throw new Error(`unsupported query: ${kql}`);
+
+    return this.rows(parsed.value);
   }
 
   async management(database: string, command: string): Promise<Row[]> {
@@ -50,7 +54,10 @@ export class MemoryKusto implements KustoDriver {
       return [];
     }
 
-    if (command.includes(" ingestion json mapping ")) return [];
+    if (command.includes(" ingestion json mapping ")) {
+      acceptMapping(command);
+      return [];
+    }
 
     if (command.startsWith(".create table ")) {
       const name = idents(command)[0];
@@ -128,10 +135,43 @@ export class MemoryKusto implements KustoDriver {
   }
 }
 
+interface Scanned {
+  value: string;
+  end: number;
+}
+
+export function kustoString(literal: string): string {
+  const parsed = scanString(literal, 0);
+
+  if (parsed.end !== literal.length) throw new Error("trailing text after kusto string");
+
+  return parsed.value;
+}
+
 function idents(command: string): string[] {
-  return [...command.matchAll(/\['((?:[^']|'')*)'\]/g)].map((match) =>
-    (match[1] ?? "").replaceAll("''", "'"),
-  );
+  const names: string[] = [];
+
+  for (let index = 0; index < command.length; index++) {
+    const char = command[index];
+
+    if (
+      char === "'" ||
+      char === '"' ||
+      (char === "@" && (command[index + 1] === "'" || command[index + 1] === '"'))
+    ) {
+      index = scanString(command, index).end - 1;
+      continue;
+    }
+
+    if (char !== "[") continue;
+
+    const ident = scanIdent(command, index);
+
+    names.push(ident.value);
+    index = ident.end - 1;
+  }
+
+  return names;
 }
 
 function readString(command: string, marker: string): string {
@@ -139,25 +179,130 @@ function readString(command: string, marker: string): string {
 
   if (at < 0) throw new Error(`missing ${marker}`);
 
-  const start = at + marker.length;
+  let index = at + marker.length;
 
-  if (command[start] !== "'") throw new Error(`expected a string after ${marker}`);
+  while (command[index] === " ") index += 1;
+
+  return scanString(command, index).value;
+}
+
+function acceptMapping(command: string): void {
+  const marker = " ingestion json mapping ";
+  const at = command.indexOf(marker);
+
+  if (at < 0) throw new Error("missing ingestion mapping");
+
+  let index = scanString(command, at + marker.length).end;
+
+  while (command[index] === " ") index += 1;
+
+  const body = scanString(command, index);
+
+  if (body.end !== command.length) throw new Error("kusto mapping command is truncated");
+
+  let mapping: unknown;
+
+  try {
+    mapping = JSON.parse(body.value);
+  } catch (error) {
+    throw new Error("kusto mapping command is not JSON", { cause: error });
+  }
+
+  if (!Array.isArray(mapping)) throw new Error("kusto mapping command is not a JSON array");
+}
+
+function scanIdent(text: string, index: number): Scanned {
+  if (text[index] !== "[") throw new Error("expected [");
+
+  const inner = scanString(text, index + 1);
+
+  if (text[inner.end] !== "]") throw new Error("expected ]");
+
+  return { value: inner.value, end: inner.end + 1 };
+}
+
+function scanString(text: string, index: number): Scanned {
+  let cursor = index;
+  let verbatim = false;
+
+  if (text[cursor] === "@") {
+    verbatim = true;
+    cursor += 1;
+  }
+
+  const quote = text[cursor];
+
+  if (quote !== "'" && quote !== '"') throw new Error("expected a kusto string");
+
+  cursor += 1;
 
   let value = "";
 
-  for (let index = start + 1; index < command.length; index++) {
-    const char = command[index];
+  while (cursor < text.length) {
+    const char = text[cursor] ?? "";
 
-    if (char === "'" && command[index + 1] === "'") {
-      value += "'";
-      index += 1;
+    if (verbatim) {
+      if (char === quote) {
+        if (text[cursor + 1] === quote) {
+          value += quote;
+          cursor += 2;
+          continue;
+        }
+
+        return { value, end: cursor + 1 };
+      }
+
+      if (char === "\n" || char === "\r") break;
+
+      value += char;
+      cursor += 1;
       continue;
     }
 
-    if (char === "'") return value;
+    if (char === "\\") {
+      const decoded = decodeEscape(text, cursor);
 
-    value += char ?? "";
+      value += decoded.value;
+      cursor = decoded.end;
+      continue;
+    }
+
+    if (char === quote) return { value, end: cursor + 1 };
+
+    if (char === "\n" || char === "\r") break;
+
+    value += char;
+    cursor += 1;
   }
 
-  throw new Error(`unterminated string after ${marker}`);
+  throw new Error("unterminated kusto string");
+}
+
+function decodeEscape(text: string, index: number): Scanned {
+  const next = text[index + 1];
+
+  if (next === undefined) throw new Error("unterminated kusto string");
+
+  switch (next) {
+    case "'":
+    case '"':
+    case "\\":
+      return { value: next, end: index + 2 };
+    case "n":
+      return { value: "\n", end: index + 2 };
+    case "r":
+      return { value: "\r", end: index + 2 };
+    case "t":
+      return { value: "\t", end: index + 2 };
+    case "b":
+      return { value: "\b", end: index + 2 };
+    case "f":
+      return { value: "\f", end: index + 2 };
+    case "a":
+      return { value: "\u0007", end: index + 2 };
+    case "v":
+      return { value: "\v", end: index + 2 };
+    default:
+      throw new Error("invalid kusto escape");
+  }
 }

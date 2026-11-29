@@ -13,7 +13,8 @@ import {
   sdkDriver,
 } from "../src/driver.js";
 import connector, { Client } from "../src/index.js";
-import { MemoryKusto } from "./memory.js";
+import { createMapping } from "../src/kql.js";
+import { kustoString, MemoryKusto } from "./memory.js";
 
 const config = {
   cluster_url: "https://events.eastus.kusto.windows.net",
@@ -26,6 +27,15 @@ const secrets = { client_secret: "super-secret-value" };
 const rows = JSON.parse(
   readFileSync(new URL("./fixtures/rows.json", import.meta.url), "utf8"),
 ) as Row[];
+
+function mappingOf(command: string): unknown {
+  const marker = 'mapping "puppi" ';
+  const at = command.indexOf(marker);
+
+  if (at < 0) throw new Error("missing mapping literal");
+
+  return JSON.parse(kustoString(command.slice(at + marker.length)));
+}
 
 function adapter(driver = new MemoryKusto()): { client: Client; memory: MemoryKusto } {
   const memory = driver;
@@ -246,6 +256,47 @@ describe("the kusto client", () => {
     expect(await client.read("app.o'rders")).toEqual([{ id: "a" }]);
 
     await client.close();
+  });
+
+  it("emits the ingestion mapping command for a normal column name", async () => {
+    const columns = [{ name: "id", type: "string" }];
+    const command = createMapping("app.orders", columns);
+
+    expect(command).toBe(
+      '.create-or-alter table [\'app.orders\'] ingestion json mapping "puppi" \'[{"column":"id","path":"$[\\\'id\\\']","datatype":"string"}]\'',
+    );
+    expect(mappingOf(command)).toEqual([{ column: "id", path: "$['id']", datatype: "string" }]);
+    await expect(new MemoryKusto().management("app", command)).resolves.toEqual([]);
+  });
+
+  it("emits the ingestion mapping command for a column name with a quote and a backslash", async () => {
+    const name = "a'b\\c";
+    const columns = [{ name, type: "string" }];
+    const command = createMapping("app.orders", columns);
+
+    expect(command).toBe(
+      '.create-or-alter table [\'app.orders\'] ingestion json mapping "puppi" \'[{"column":"a\\\'b\\\\\\\\c","path":"$[\\\'a\\\\\\\\\\\'b\\\\\\\\\\\\\\\\c\\\']","datatype":"string"}]\'',
+    );
+    expect(mappingOf(command)).toEqual([
+      { column: name, path: "$['a\\'b\\\\c']", datatype: "string" },
+    ]);
+
+    const { client } = adapter();
+
+    await client.write("app.orders", [{ [name]: "v" }]);
+
+    expect(await client.read("app.orders")).toEqual([{ [name]: "v" }]);
+
+    await client.close();
+  });
+
+  it("rejects a mapping command that closes the KQL string at the first quote", async () => {
+    const broken =
+      '.create-or-alter table [\'t\'] ingestion json mapping "puppi" \'[{"column":"id","path":"$[\'id\']","datatype":"string"}]\'';
+
+    await expect(new MemoryKusto().management("app", broken)).rejects.toThrow(
+      /kusto mapping command is truncated/,
+    );
   });
 
   it("hides the client secret when a driver error repeats it", async () => {

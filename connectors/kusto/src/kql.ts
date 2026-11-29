@@ -8,12 +8,17 @@ import type { Column } from "@puppi/sdk";
 /** Streaming ingest accepts a mapping name. The same name is created on the incoming table. */
 export const MAPPING_NAME = "puppi";
 
+/** A KQL `'...'` literal and a `['...']` name escape `\` and `'` with backslashes. */
+function escapeKusto(value: string): string {
+  return value.replaceAll("\\", "\\\\").replaceAll("'", "\\'");
+}
+
 export function quoteIdent(name: string): string {
-  return `['${name.replaceAll("'", "''")}']`;
+  return `['${escapeKusto(name)}']`;
 }
 
 export function quoteString(value: string): string {
-  return `'${value.replaceAll("'", "''")}'`;
+  return `'${escapeKusto(value)}'`;
 }
 
 function kustoType(declared: string): string {
