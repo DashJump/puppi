@@ -11,7 +11,7 @@ concurrency:
 
 jobs:
   test:
-    name: Install, build, typecheck, lint, test
+    name: Install, build, check, deadcode, test
     runs-on: ubuntu-24.04
     services:
       postgres:
@@ -49,11 +49,11 @@ jobs:
       - name: Build
         run: vp run build
 
-      - name: Typecheck
-        run: vp run typecheck
+      - name: Check
+        run: vp run check
 
-      - name: Lint
-        run: vp run lint
+      - name: Dead code
+        run: vp run deadcode
 
       - name: Test
         run: vp run test
