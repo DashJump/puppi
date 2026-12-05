@@ -5,11 +5,12 @@
  *
  * The scaffold is written inside `cli/` so `@puppi/sdk` resolves the way it
  * would in a project that has installed it. The build resolves the connector
- * from that project's `node_modules`, so the test writes a stub there.
+ * from that project's `node_modules`, so the test links the workspace package
+ * there.
  */
 
 import { readFileSync } from "node:fs";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -45,56 +46,12 @@ afterEach(async () => {
 
 const init = (...argv: string[]): Promise<number> => main(["init", project, ...argv]);
 
-/** The module the scaffold imports. It is not `@puppi/adapter-filesystem` from the workspace. */
+/** Links the workspace `@puppi/adapter-filesystem` so builds and `puppi try` run the real adapter. */
 async function installConnector(): Promise<void> {
-  const dest = join(project, "node_modules/@puppi/adapter-filesystem");
+  const scope = join(project, "node_modules/@puppi");
 
-  await mkdir(dest, { recursive: true });
-  await writeFile(
-    join(dest, "package.json"),
-    JSON.stringify({ name: "@puppi/adapter-filesystem", type: "module", exports: "./index.js" }),
-  );
-  await writeFile(
-    join(dest, "index.d.ts"),
-    `export class Client {
-  constructor(config: Record<string, unknown>, secrets?: Record<string, string>);
-  write(storageRef: string, rows: unknown): Promise<{
-    storage_ref: string;
-    observed_schema: [];
-    stats: { row_count: number; bytes: null; content_hash: null };
-  }>;
-  read(): Promise<never[]>;
-  query(): Promise<never[]>;
-  drop(): Promise<void>;
-  close(): Promise<void>;
-}
-declare const connector: {
-  type: "filesystem";
-  configSchema: { root: "string" };
-  secretFields: readonly string[];
-};
-export default connector;
-`,
-  );
-  await writeFile(
-    join(dest, "index.js"),
-    `export class Client {
-  constructor(config, secrets) {}
-  async write(storageRef, rows) {
-    return {
-      storage_ref: storageRef,
-      observed_schema: [],
-      stats: { row_count: Array.isArray(rows) ? rows.length : 0, bytes: null, content_hash: null },
-    };
-  }
-  async read() { return []; }
-  async query() { return []; }
-  async drop() {}
-  async close() {}
-}
-export default { type: "filesystem", configSchema: { root: "string" }, secretFields: [] };
-`,
-  );
+  await mkdir(scope, { recursive: true });
+  await symlink(resolve(CLI, "../connectors/filesystem"), join(scope, "adapter-filesystem"), "dir");
 }
 
 const read = (path: string): Promise<string> => readFile(join(project, path), "utf8");
@@ -244,6 +201,39 @@ describe("puppi init", () => {
     expect(stdout).toContain("contract  \u2713");
     expect(stderr).not.toContain("ctx.query");
     expect(stderr).not.toContain("needs a latest materialization");
+
+    const ran = new Set(["example/people", "core/person"]);
+    const manifest = (await json("out/manifest.json")) as { assets: { key: string }[] };
+
+    for (const asset of manifest.assets) {
+      if (ran.has(asset.key)) continue;
+
+      stdout = "";
+      stderr = "";
+      expect(await main(["try", asset.key, "--dir", project])).toBe(0);
+    }
+  });
+
+  it("fails puppi try when an asset calls ctx.query against filesystem storage", async () => {
+    await init();
+    await installConnector();
+    await writeFile(
+      join(project, "src/pipeline.ts"),
+      `import { model } from "@puppi/sdk";
+
+export const broken = model({
+  key: "core/broken",
+  schema: { columns: [{ name: "id", type: "string" }] },
+  run: async (ctx) => {
+    const { rows } = await ctx.query<{ id: string }>("select 1 as id");
+    await ctx.emit(rows);
+  },
+});
+`,
+    );
+
+    expect(await main(["try", "core/broken", "--dir", project])).toBe(1);
+    expect(stdout).toContain("filesystem storage runs no queries");
   });
 
   it("puts puppi-env.d.ts in the tsconfig, which is the arrow that silently does nothing", async () => {
