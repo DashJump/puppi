@@ -16,7 +16,7 @@
     "build": "vp run --filter '!puppi' build",
     "publish:dry-run": "node .github/scripts/publish-packages.mjs --dry-run",
     "publish:packages": "node .github/scripts/publish-packages.mjs",
-    "test": "node --test .github/scripts/publish-packages.test.mjs && vp run --filter '!puppi' test",
+    "test": "node --test .github/scripts/publish-packages.test.mjs .github/scripts/check-generated.test.mjs && vp run --filter '!puppi' test",
     "typecheck": "tsc -p tsconfig.json --noEmit && vp run --filter '!puppi' typecheck",
     "lint": "vp lint --deny-warnings",
     "lint:types": "vp lint --type-aware --deny-warnings",
