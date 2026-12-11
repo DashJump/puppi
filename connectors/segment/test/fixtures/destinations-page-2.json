@@ -1,0 +1,6 @@
+{
+  "data": {
+    "destinations": [{ "id": "dst_2", "name": "Warehouse", "sourceId": "src_1" }],
+    "pagination": { "current": "Mw==", "totalEntries": 2 }
+  }
+}
