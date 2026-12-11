@@ -93,10 +93,7 @@ export function connectionConfig(
 }
 
 /** Opens the pool with Puppi's `int8` parser and idle-socket error handler attached. */
-export function createPool(
-  config: Record<string, unknown>,
-  secrets: Record<string, string>,
-): Pool {
+export function createPool(config: Record<string, unknown>, secrets: Record<string, string>): Pool {
   const pool = new Pool({
     ...connectionConfig(config, secrets),
     max: 2,

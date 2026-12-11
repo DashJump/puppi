@@ -281,7 +281,7 @@ async function appendPages(context: Context): Promise<void> {
     "overwriting the main ref must leave its sibling append pages intact",
   );
 
-  await context.adapter.drop!(ref, { pages: false });
+  await context.adapter.drop(ref, { pages: false });
   await rejects(
     () => context.adapter.read(ref),
     "drop with pages: false must still remove the main materialization",
@@ -292,7 +292,7 @@ async function appendPages(context: Context): Promise<void> {
     "drop with pages: false must leave sibling append pages intact",
   );
 
-  await context.adapter.drop!(ref);
+  await context.adapter.drop(ref);
   await rejects(
     () => context.adapter.read(page),
     "drop without pages: false must remove sibling append pages",
