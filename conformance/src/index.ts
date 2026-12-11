@@ -6,7 +6,7 @@
  * `runSourceConformance` is the same idea for an HTTP source.
  */
 
-import { contentHash, deriveSchema } from "@puppi/adapter-storage";
+import { contentHash, deriveSchema, pageStorageRef } from "@puppi/adapter-storage";
 import type { Row, TableStorage } from "@puppi/sdk";
 
 import { type ConformanceCheck, equal, run } from "./report.js";
@@ -20,7 +20,7 @@ export {
 
 /** Retention and environment delete; declared as `drop` and `drop_prefix`. */
 export interface Droppable {
-  drop(storageRef: string): Promise<void>;
+  drop(storageRef: string, options?: { pages?: boolean }): Promise<void>;
   dropPrefix(prefix: string): Promise<void>;
 }
 
@@ -45,7 +45,7 @@ export interface ConformanceOptions {
 }
 
 /** Rows covering every type the observed-schema vocabulary can name, nulls included. */
-const ROWS: Row[] = [
+export const CONFORMANCE_ROWS: Row[] = [
   { id: "a", n: 7, f: 1.5, ok: true, tags: ["x"], nothing: null },
   { id: "b", n: 8, f: 2, ok: false, tags: { k: 1 }, nothing: null },
   { id: "c", n: null, f: null, ok: null, tags: null, nothing: null },
@@ -63,6 +63,16 @@ export async function runStorageConformance(
   checks.push(await context.check("read returns what was written, type for type", roundTrip));
   checks.push(await context.check("an empty row set is still a materialization", emptyRowSet));
   checks.push(
+    await context.check("re-writing the same ref replaces it idempotently", overwriteIdempotent),
+  );
+  checks.push(
+    await context.check(
+      "streaming writes read an async iterable twice and widen the schema",
+      streamingWrite,
+    ),
+  );
+  checks.push(await context.check("malformed storage refs are rejected", malformedRefs));
+  checks.push(
     await context.whenDigest("the digest is order-insensitive and duplicate-sensitive", digest),
   );
   checks.push(
@@ -77,6 +87,13 @@ export async function runStorageConformance(
   checks.push(await context.check("a write lands under its own prefix only", isolation));
   checks.push(await context.check("materializations of one asset coexist", versioned));
   // Destructive, so last, and in the order that leaves nothing behind.
+  checks.push(
+    await context.whenMethod(
+      "drop",
+      "overwrite keeps append pages, and drop obeys the pages option",
+      appendPages,
+    ),
+  );
   checks.push(await context.whenMethod("drop", "drop removes one materialization's data", drop));
   checks.push(
     await context.whenMethod("dropPrefix", "dropPrefix empties the whole prefix", dropPrefix),
@@ -153,13 +170,13 @@ class Context {
 
 async function writeResult(context: Context): Promise<void> {
   const ref = context.ref("result");
-  const written = await context.adapter.write(ref, ROWS);
+  const written = await context.adapter.write(ref, CONFORMANCE_ROWS);
 
   equal(written.storage_ref, ref, "storage_ref is the ref it was asked to write");
-  equal(written.stats.row_count, ROWS.length, "row_count counts the rows written");
+  equal(written.stats.row_count, CONFORMANCE_ROWS.length, "row_count counts the rows written");
   equal(
     written.observed_schema,
-    deriveSchema(ROWS),
+    deriveSchema(CONFORMANCE_ROWS),
     "observed_schema is the schema the storage base derives from these rows",
   );
 }
@@ -167,9 +184,13 @@ async function writeResult(context: Context): Promise<void> {
 async function roundTrip(context: Context): Promise<void> {
   const ref = context.ref("roundtrip");
 
-  await context.adapter.write(ref, ROWS);
+  await context.adapter.write(ref, CONFORMANCE_ROWS);
   // Row order is the adapter's business; the rows themselves are not.
-  equal(sorted(await context.adapter.read(ref)), sorted(ROWS), "read returned different rows");
+  equal(
+    sorted(await context.adapter.read(ref)),
+    sorted(CONFORMANCE_ROWS),
+    "read returned different rows",
+  );
 }
 
 async function emptyRowSet(context: Context): Promise<void> {
@@ -178,6 +199,104 @@ async function emptyRowSet(context: Context): Promise<void> {
 
   equal(written.stats.row_count, 0, "an empty write reports no rows");
   equal(await context.adapter.read(ref), [], "an empty materialization reads back empty");
+}
+
+async function overwriteIdempotent(context: Context): Promise<void> {
+  const ref = context.ref("overwrite");
+  const first = await context.adapter.write(ref, CONFORMANCE_ROWS);
+  const second = await context.adapter.write(ref, CONFORMANCE_ROWS);
+
+  equal(
+    sorted(await context.adapter.read(ref)),
+    sorted(CONFORMANCE_ROWS),
+    "repeating a write to the same ref must leave the same stored rows",
+  );
+  equal(
+    second.stats.content_hash,
+    first.stats.content_hash,
+    "repeating a write to the same ref must report the same digest",
+  );
+
+  const replaced: Row[] = [{ id: "next", v: 2 }];
+
+  await context.adapter.write(ref, replaced);
+  equal(
+    sorted(await context.adapter.read(ref)),
+    sorted(replaced),
+    "overwriting a ref with new rows must discard the previous rows",
+  );
+
+  await context.adapter.write(ref, []);
+  equal(
+    await context.adapter.read(ref),
+    [],
+    "overwriting a ref with an empty row set must clear previous rows",
+  );
+}
+
+async function streamingWrite(context: Context): Promise<void> {
+  const ref = context.ref("stream");
+  const batches: Row[][] = [[{ id: "1", n: null }], [{ id: "2", n: 1.5 }]];
+  const expected: Row[] = batches.flat();
+  const iterable: AsyncIterable<Row[]> = {
+    async *[Symbol.asyncIterator]() {
+      for (const batch of batches) yield batch;
+    },
+  };
+  const written = await context.adapter.write(ref, iterable);
+
+  equal(written.stats.row_count, expected.length, "streaming write must count every batch");
+  equal(
+    written.observed_schema,
+    deriveSchema(expected),
+    "streaming write must widen the schema across batches",
+  );
+  equal(
+    sorted(await context.adapter.read(ref)),
+    sorted(expected),
+    "streaming write must store every batch",
+  );
+}
+
+async function malformedRefs(context: Context): Promise<void> {
+  for (const bad of ["no_dot", ".missing", "missing.", "a.b.c"]) {
+    await rejects(
+      () => context.adapter.write(bad, []),
+      `malformed storage_ref ${JSON.stringify(bad)} must be rejected`,
+    );
+  }
+}
+
+async function appendPages(context: Context): Promise<void> {
+  const ref = context.ref("paged");
+  const page = pageStorageRef(ref, "0".repeat(32));
+
+  await context.adapter.write(ref, [{ id: "main-1" }]);
+  await context.adapter.write(page, [{ id: "page-1" }]);
+  await context.adapter.write(ref, [{ id: "main-2" }]);
+
+  equal(
+    await context.adapter.read(page),
+    [{ id: "page-1" }],
+    "overwriting the main ref must leave its sibling append pages intact",
+  );
+
+  await context.adapter.drop!(ref, { pages: false });
+  await rejects(
+    () => context.adapter.read(ref),
+    "drop with pages: false must still remove the main materialization",
+  );
+  equal(
+    await context.adapter.read(page),
+    [{ id: "page-1" }],
+    "drop with pages: false must leave sibling append pages intact",
+  );
+
+  await context.adapter.drop!(ref);
+  await rejects(
+    () => context.adapter.read(page),
+    "drop without pages: false must remove sibling append pages",
+  );
 }
 
 async function digest(context: Context): Promise<void> {

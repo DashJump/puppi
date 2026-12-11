@@ -1,4 +1,4 @@
-import { contentHash, deriveSchema } from "@puppi/adapter-storage";
+import { contentHash, deriveSchema, PAGE_MARK, parseStorageRef } from "@puppi/adapter-storage";
 import type { Row, WriteResult } from "@puppi/sdk";
 import { describe, expect, it } from "vite-plus/test";
 
@@ -17,6 +17,12 @@ interface Lies {
   xorDigest?: boolean;
   /** Keeps one materialization per prefix, so the previous one is gone. */
   overwrites?: boolean;
+  /** Appends on repeated writes instead of replacing the ref. */
+  appendsOnRewrite?: boolean;
+  /** Accepts malformed storage refs instead of rejecting them. */
+  acceptsMalformedRef?: boolean;
+  /** Ignores `{ pages: false }` and drops sibling append pages anyway. */
+  dropsPagesAlways?: boolean;
   /** Reports a schema that is not the one the rows have. */
   wrongSchema?: boolean;
   /** Says it dropped, and keeps the data. */
@@ -33,7 +39,9 @@ class FakeStorage {
   constructor(private readonly lies: Lies = {}) {}
 
   async write(storageRef: string, rows: Row[] | AsyncIterable<Row[]>): Promise<WriteResult> {
-    if (!Array.isArray(rows)) throw new Error("fake storage expects an array");
+    if (!this.lies.acceptsMalformedRef) parseStorageRef(storageRef);
+
+    const collected = Array.isArray(rows) ? rows : await collect(rows);
 
     if (this.lies.overwrites) {
       const prefix = `${storageRef.split(".")[0]}.`;
@@ -41,19 +49,25 @@ class FakeStorage {
       for (const key of this.objects.keys()) if (key.startsWith(prefix)) this.objects.delete(key);
     }
 
-    this.objects.set(storageRef, rows);
+    const stored = this.lies.appendsOnRewrite
+      ? [...(this.objects.get(storageRef) ?? []), ...collected]
+      : collected;
+
+    this.objects.set(storageRef, stored);
 
     return {
       storage_ref: storageRef,
-      observed_schema: this.lies.wrongSchema ? [{ name: "x", type: "string" }] : deriveSchema(rows),
+      observed_schema: this.lies.wrongSchema
+        ? [{ name: "x", type: "string" }]
+        : deriveSchema(collected),
       stats: {
-        row_count: rows.length,
+        row_count: collected.length,
         bytes: null,
         content_hash: this.lies.noDigest
           ? null
           : this.lies.xorDigest
-            ? xor(rows)
-            : contentHash(rows),
+            ? xor(collected)
+            : contentHash(collected),
       },
     };
   }
@@ -72,8 +86,18 @@ class FakeStorage {
 
   async close(): Promise<void> {}
 
-  async drop(storageRef: string): Promise<void> {
-    if (!this.lies.keepsDropped) this.objects.delete(storageRef);
+  async drop(storageRef: string, options?: { pages?: boolean }): Promise<void> {
+    if (this.lies.keepsDropped) return;
+
+    this.objects.delete(storageRef);
+
+    if (this.lies.dropsPagesAlways || options?.pages !== false) {
+      const prefix = `${storageRef}${PAGE_MARK}`;
+
+      for (const key of this.objects.keys()) {
+        if (key.startsWith(prefix)) this.objects.delete(key);
+      }
+    }
   }
 
   async dropPrefix(prefix: string): Promise<void> {
@@ -82,6 +106,14 @@ class FakeStorage {
     for (const key of this.objects.keys())
       if (key.startsWith(`${prefix}.`)) this.objects.delete(key);
   }
+}
+
+async function collect(rows: AsyncIterable<Row[]>): Promise<Row[]> {
+  const out: Row[] = [];
+
+  for await (const batch of rows) out.push(...batch);
+
+  return out;
 }
 
 /** XOR of per-row hashes is order-insensitive and misses duplicate rows. */
@@ -143,11 +175,31 @@ describe("the conformance suite", () => {
   it("catches an observed schema that is not the rows'", async () => {
     expect(failed(await checksFor({ wrongSchema: true }))).toEqual([
       "write reports the row count and the observed schema",
+      "streaming writes read an async iterable twice and widen the schema",
+    ]);
+  });
+
+  it("catches a non-idempotent rewrite that appends rows", async () => {
+    expect(failed(await checksFor({ appendsOnRewrite: true }))).toContain(
+      "re-writing the same ref replaces it idempotently",
+    );
+  });
+
+  it("catches an adapter that accepts malformed storage refs", async () => {
+    expect(failed(await checksFor({ acceptsMalformedRef: true }))).toEqual([
+      "malformed storage refs are rejected",
+    ]);
+  });
+
+  it("catches a drop that ignores pages: false", async () => {
+    expect(failed(await checksFor({ dropsPagesAlways: true }))).toEqual([
+      "overwrite keeps append pages, and drop obeys the pages option",
     ]);
   });
 
   it("catches a drop that keeps the data, and skips a drop the client does not implement", async () => {
     expect(failed(await checksFor({ keepsDropped: true }))).toEqual([
+      "overwrite keeps append pages, and drop obeys the pages option",
       "drop removes one materialization's data",
       "dropPrefix empties the whole prefix",
     ]);
