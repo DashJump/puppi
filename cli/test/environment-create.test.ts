@@ -198,8 +198,15 @@ describe("puppi env create", () => {
       existed: false,
       updated: false,
       signing_key: key.id,
+      signature: "stored",
     });
-    expect(verifies(printed.signature, key, SERVER_PREFIX, "hello-world")).toBe(true);
+    expect(stdout.trim().startsWith("{")).toBe(true);
+
+    const signature =
+      (calls.find((call) => call.method === "PUT")?.body as { signature?: string } | undefined)
+        ?.signature ?? "";
+
+    expect(verifies(signature, key, SERVER_PREFIX, "hello-world")).toBe(true);
     expect(calls.find((call) => call.method === "POST")?.body).toEqual({
       name: "hello-world",
       executor: "hosted",

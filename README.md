@@ -37,7 +37,7 @@ npm install -g @puppi/cli@0.3.0
    puppi login
    ```
 
-4. Deploy. `puppi deploy` builds, uploads the bundle, and activates it. With no `--env` and no `PUPPI_ENV`, it creates the hosted environment `default` the first time and reuses it after that.
+4. Deploy. `puppi deploy` builds, uploads the bundle, and activates it. With no `--env` and no `PUPPI_ENV`, it creates the hosted environment `default` the first time and reuses it after that. The engine assigns the storage prefix.
 
    ```bash
    puppi deploy
