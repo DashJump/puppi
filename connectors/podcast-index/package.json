@@ -1,6 +1,6 @@
 {
   "name": "@puppi/adapter-podcast-index",
-  "version": "0.1.2",
+  "version": "0.1.3",
   "description": "Source connector for the Podcast Index API: signed API key, show lookup, episode pages.",
   "homepage": "https://github.com/DashJump/puppi",
   "bugs": {

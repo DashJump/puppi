@@ -1,6 +1,6 @@
 {
   "name": "@puppi/adapter-mysql",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Storage adapter for MySQL. One materialization is one table.",
   "homepage": "https://github.com/DashJump/puppi",
   "bugs": {

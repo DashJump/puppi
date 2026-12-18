@@ -1,6 +1,6 @@
 {
   "name": "@puppi/adapter-podcast-rss",
-  "version": "0.1.2",
+  "version": "0.1.3",
   "description": "Source connector for podcast RSS and Atom feeds. episodes() takes feed_url per call.",
   "homepage": "https://github.com/DashJump/puppi",
   "bugs": {
