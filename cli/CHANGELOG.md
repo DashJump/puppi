@@ -1,5 +1,17 @@
 # @puppi/cli
 
+## 0.4.0
+
+### Minor Changes
+
+- `puppi env create` creates a hosted environment when `--executor` is omitted. The CLI accepts `hosted` and `remote`. `puppi env create` and the first `puppi deploy` of `default` send `name`, `executor`, and `kind`. The engine assigns `storage_prefix`. A configured signing key signs `{kind, name, storage_prefix}` from the 201 and PUTs `/api/v1/environments/:environment/signature` before deploy. A 422 prints each field in `details`.
+
+### Patch Changes
+
+- Updated dependencies [7c2f3b7]
+  - @puppi/sdk@0.4.1
+  - @puppi/executor-js@0.2.1
+
 ## 0.3.0
 
 ### Minor Changes

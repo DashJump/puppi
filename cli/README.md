@@ -5,7 +5,7 @@
 ## Install and preview
 
 ```bash
-npm install -g @puppi/cli@0.3.0
+npm install -g @puppi/cli@0.4.0
 puppi init my-pipeline
 cd my-pipeline
 npm install
