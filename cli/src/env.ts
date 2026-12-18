@@ -221,13 +221,18 @@ export async function ensureDefaultEnvironment(
  * The CLI creates the environment, or returns the row that is already there.
  * It moves that row when `executor` is hosted or remote and the stored value
  * differs. A new environment is hosted when `executor` is omitted.
+ *
+ * Create sends `name`, `executor`, and `kind`. The engine assigns
+ * `storage_prefix`. When a signing key is configured, the CLI signs
+ * `{kind, name, storage_prefix}` with that prefix and PUTs
+ * `/environments/:name/signature` before returning. An existing name keeps
+ * the signature it has.
  */
 async function ensureEnvironment(
   api: Api,
   name: string,
   options: {
     executor?: string | undefined;
-    storagePrefix?: string | undefined;
     kind?: string | undefined;
     /** Signs a new environment. An existing one keeps the signature it has. */
     signingKey?: SigningKey | undefined;
@@ -255,24 +260,24 @@ async function ensureEnvironment(
     );
   }
 
-  const storagePrefix = options.storagePrefix ?? defaultPrefix(name);
+  const created = await api.post<Environment>("/environments", {
+    name,
+    executor,
+    ...(options.kind ? { kind: options.kind } : {}),
+  });
 
-  return {
-    existed: false,
-    updated: false,
-    environment: await api.post<Environment>("/environments", {
-      name,
-      executor,
-      storage_prefix: storagePrefix,
-      ...(options.kind ? { kind: options.kind } : {}),
-      ...(options.signingKey
-        ? signSubject(
-            { kind: "environment", name, storage_prefix: storagePrefix },
-            options.signingKey,
-          )
-        : {}),
-    }),
-  };
+  if (!options.signingKey) return { environment: created, existed: false, updated: false };
+
+  // The signed prefix is `created.storage_prefix` from the create response.
+  const environment = await api.put<Environment>(
+    envPath(name, "/signature"),
+    signSubject(
+      { kind: "environment", name, storage_prefix: created.storage_prefix },
+      options.signingKey,
+    ),
+  );
+
+  return { environment, existed: false, updated: false };
 }
 
 function missingCreate(name: string | undefined, executor: string | undefined): string | undefined {
@@ -321,7 +326,6 @@ async function create(
 
   const { environment, existed, updated } = await ensureEnvironment(api, name, {
     ...(isPlacement(executor) ? { executor } : {}),
-    storagePrefix: flag(args, "storage-prefix"),
     kind: flag(args, "kind"),
     ...(signingKey ? { signingKey } : {}),
   });
@@ -574,11 +578,6 @@ export function environmentLine(
   return `environment ${environment.name} ${state} (storage prefix ${environment.storage_prefix})`;
 }
 
-/** A storage prefix is a path segment, and an environment name is not constrained to be one. */
-function defaultPrefix(name: string): string {
-  return name.replace(/[^a-zA-Z0-9]+/g, "_");
-}
-
 function parseConfig(raw: string | undefined): Record<string, unknown> {
   if (!raw) return {};
 
@@ -717,7 +716,7 @@ export const env: Command<EnvResult> = {
       "  puppi env show                       one environment's bindings and secrets",
       `  puppi env create <name>              [${EXECUTOR_USAGE}]`,
       "                                       The CLI creates a hosted environment when --executor is omitted.",
-      "                                       [--storage-prefix <p>] [--kind preview]",
+      "                                       The engine assigns the storage prefix. [--kind preview]",
     ]),
     helpBlock(210, [
       "  puppi env bind <connection>          --config '<json>' [--secret-ref f=name] [--mode live]",
@@ -734,7 +733,6 @@ export const env: Command<EnvResult> = {
   ],
   flags: [
     { name: "executor", valued: true },
-    { name: "storage-prefix", valued: true },
     { name: "kind", valued: true },
     { name: "config", valued: true },
     { name: "secret-ref", valued: true },
