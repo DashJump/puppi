@@ -2,10 +2,10 @@ import { assertConformant, runStorageConformance } from "@puppi/conformance";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vite-plus/test";
 
 import { Client } from "../src/index.js";
-import { reset } from "./driver.js";
+import { reset } from "./memory.js";
 
 vi.mock("mysql2/promise", async () => {
-  const driver = await import("./driver.js");
+  const driver = await import("./memory.js");
 
   return { createPool: driver.createPool };
 });

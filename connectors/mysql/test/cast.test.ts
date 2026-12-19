@@ -1,10 +1,10 @@
 import { describe, expect, it, vi } from "vite-plus/test";
 
 import { Client } from "../src/index.js";
-import { pools, reset } from "./driver.js";
+import { pools, reset } from "./memory.js";
 
 vi.mock("mysql2/promise", async () => {
-  const driver = await import("./driver.js");
+  const driver = await import("./memory.js");
 
   return { createPool: driver.createPool };
 });
