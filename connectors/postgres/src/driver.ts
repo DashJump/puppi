@@ -2,6 +2,7 @@
  * Connection setup and `pg.Pool` construction for `@puppi/adapter-postgres`.
  */
 
+import { safeInteger } from "@puppi/adapter-storage";
 import { Pool, type PoolClient, type PoolConfig, types as pgTypes } from "pg";
 
 export type { Pool, PoolClient, PoolConfig };
@@ -16,17 +17,11 @@ const INT8 = 20;
  */
 const TYPE_PARSERS = {
   getTypeParser(oid: number, format?: "text" | "binary"): (value: string) => unknown {
-    if (oid === INT8 && format !== "binary") return parseInt8;
+    if (oid === INT8 && format !== "binary") return safeInteger;
 
     return pgTypes.getTypeParser(oid, format) as (value: string) => unknown;
   },
 };
-
-function parseInt8(value: string): number | string {
-  const parsed = Number(value);
-
-  return Number.isSafeInteger(parsed) ? parsed : value;
-}
 
 /**
  * What `pg.Pool` is given. `secrets.url` is `connectionString` when it is

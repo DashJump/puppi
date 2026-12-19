@@ -2,6 +2,7 @@
  * Connection setup and `mysql2/promise` pool construction for `@puppi/adapter-mysql`.
  */
 
+import { safeInteger } from "@puppi/adapter-storage";
 import { createPool, type Pool, type PoolOptions } from "mysql2/promise";
 
 export type { Pool, PoolOptions };
@@ -25,9 +26,7 @@ const typeCast: PoolOptions["typeCast"] = (field, next) => {
 
     if (value === null) return null;
 
-    const parsed = Number(value);
-
-    return Number.isSafeInteger(parsed) ? parsed : value;
+    return safeInteger(value);
   }
 
   return next();
@@ -114,7 +113,6 @@ function connectionConfig(
   return { options, database };
 }
 
-/** Opens the `mysql2/promise` pool and reports the database selected by config or url. */
 export function openPool(
   config: Record<string, unknown>,
   secrets: Record<string, string>,
@@ -127,7 +125,6 @@ export function openPool(
   };
 }
 
-/** True when a MySQL error reports a missing table or database. */
 export function isMissing(error: unknown): boolean {
   const code = (error as { code?: unknown } | null)?.code;
 

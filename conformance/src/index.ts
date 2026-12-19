@@ -45,7 +45,7 @@ export interface ConformanceOptions {
 }
 
 /** Rows covering every type the observed-schema vocabulary can name, nulls included. */
-export const CONFORMANCE_ROWS: Row[] = [
+const CONFORMANCE_ROWS: Row[] = [
   { id: "a", n: 7, f: 1.5, ok: true, tags: ["x"], nothing: null },
   { id: "b", n: 8, f: 2, ok: false, tags: { k: 1 }, nothing: null },
   { id: "c", n: null, f: null, ok: null, tags: null, nothing: null },
@@ -67,7 +67,7 @@ export async function runStorageConformance(
   );
   checks.push(
     await context.check(
-      "streaming writes read an async iterable twice and widen the schema",
+      "a streaming write stores every batch and widens the schema",
       streamingWrite,
     ),
   );

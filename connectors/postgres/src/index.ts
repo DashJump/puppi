@@ -1,11 +1,15 @@
 import {
   baseType,
-  commitStorageRef,
+  dropTables,
+  indexedPageKeys,
+  isAsyncBatches,
   isPageKey,
   PAGE_MARK,
   pageIndexRef,
   pageStorageRef,
+  parseStorageRef,
   RowDigest,
+  writeResult,
 } from "@puppi/adapter-storage";
 import { type Column, type Destination, read, type Row, write, type WriteResult } from "@puppi/sdk";
 
@@ -27,11 +31,6 @@ const MAX_PARAMS = 65_535;
 /** The row, column and result shapes are the storage base's, so every storage adapter reports one thing. */
 export type { Column, Row, WriteResult };
 
-export interface StorageRef {
-  schema: string;
-  table: string;
-}
-
 /**
  * `if not exists` does not serialise the check, so two attempts creating the
  * same prefix at once leave the loser with a duplicate-key error. Either way
@@ -51,16 +50,6 @@ function isDuplicateSchema(error: unknown): boolean {
   const code = (error as { code?: unknown } | null)?.code;
 
   return code === "23505" || code === "42P06";
-}
-
-export function parseStorageRef(ref: string): StorageRef {
-  const parts = ref.split(".");
-
-  if (parts.length !== 2 || !parts[0] || !parts[1]) {
-    throw new Error(`malformed postgres storage_ref: ${ref} (want "<schema>.<table>")`);
-  }
-
-  return { schema: parts[0], table: parts[1] };
 }
 
 function quote(identifier: string): string {
@@ -153,7 +142,7 @@ export class PostgresAdapter implements Destination {
   /** Reads a table back; how a destination re-emits its upstream. */
   @read
   async read(storageRef: string): Promise<Row[]> {
-    const { schema, table } = parseStorageRef(storageRef);
+    const { prefix: schema, name: table } = parseStorageRef(storageRef);
     const result = await this.pool.query<Row>(`select * from ${quote(schema)}.${quote(table)}`);
 
     return result.rows;
@@ -166,23 +155,22 @@ export class PostgresAdapter implements Destination {
    */
   @write
   async drop(storageRef: string, options?: { pages?: boolean }): Promise<void> {
-    const { schema, table } = parseStorageRef(storageRef);
-    const commit = parseStorageRef(commitStorageRef(storageRef));
-    const names = new Set<string>([table]);
+    const { prefix: schema, name: table } = parseStorageRef(storageRef);
+    let siblings: string[] = [];
+    let indexedPages: string[] = [];
 
     if (options?.pages !== false) {
       const pages = await this.pageTables(schema, table);
-      const siblings = await this.siblingNames(schema, table);
-      const index = parseStorageRef(pageIndexRef(storageRef)).table;
 
-      for (const name of [index, ...siblings, ...pages.map((page) => page.name)]) names.add(name);
+      siblings = await this.siblingNames(schema, table);
+      indexedPages = pages.map((page) => page.name);
     }
 
-    for (const name of names) {
-      await this.pool.query(`drop table if exists ${quote(schema)}.${quote(name)}`);
-    }
+    const dropped = dropTables(storageRef, { pages: options?.pages, siblings, indexedPages });
 
-    await this.pool.query(`drop table if exists ${quote(commit.schema)}.${quote(commit.table)}`);
+    for (const name of dropped.tables) {
+      await this.pool.query(`drop table if exists ${quote(dropped.schema)}.${quote(name)}`);
+    }
   }
 
   async close(): Promise<void> {
@@ -207,7 +195,7 @@ export class PostgresAdapter implements Destination {
     digest: RowDigest,
     insert: (client: PoolClient, target: string) => Promise<void>,
   ): Promise<WriteResult> {
-    const { schema, table } = parseStorageRef(storageRef);
+    const { prefix: schema, name: table } = parseStorageRef(storageRef);
     const target = `${quote(schema)}.${quote(table)}`;
     const observed = digest.schema();
     const columns =
@@ -238,15 +226,7 @@ export class PostgresAdapter implements Destination {
       client.release();
     }
 
-    return {
-      storage_ref: storageRef,
-      observed_schema: observed,
-      stats: {
-        row_count: digest.count,
-        bytes: await this.relationBytes(target),
-        content_hash: digest.hash(),
-      },
-    };
+    return writeResult(storageRef, digest, await this.relationBytes(target));
   }
 
   private async relationBytes(target: string): Promise<number | null> {
@@ -285,12 +265,12 @@ export class PostgresAdapter implements Destination {
     table: string,
   ): Promise<{ key: string; name: string }[]> {
     const storageRef = `${schema}.${table}`;
-    const indexed = await this.indexedPageKeys(storageRef);
+    const indexed = await this.pageKeysFromIndex(storageRef);
 
     if (indexed.length > 0) {
       return indexed.map((key) => ({
         key,
-        name: parseStorageRef(pageStorageRef(storageRef, key)).table,
+        name: parseStorageRef(pageStorageRef(storageRef, key)).name,
       }));
     }
 
@@ -304,20 +284,16 @@ export class PostgresAdapter implements Destination {
     return pages;
   }
 
-  private async indexedPageKeys(storageRef: string): Promise<string[]> {
+  private async pageKeysFromIndex(storageRef: string): Promise<string[]> {
     try {
       const raw = (await this.read(pageIndexRef(storageRef)))[0]?.["keys"];
 
-      return typeof raw === "string" && raw !== "" ? raw.split(",").filter(isPageKey) : [];
+      return indexedPageKeys(raw);
     } catch (error) {
       if ((error as { code?: unknown } | null)?.code === "42P01") return [];
       throw error;
     }
   }
-}
-
-function isAsyncBatches(rows: Row[] | AsyncIterable<Row[]>): rows is AsyncIterable<Row[]> {
-  return !Array.isArray(rows);
 }
 
 /** Every adapter exports its client under this name; the executor's registry and the generated types rely on it. */

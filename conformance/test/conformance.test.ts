@@ -175,7 +175,7 @@ describe("the conformance suite", () => {
   it("catches an observed schema that is not the rows'", async () => {
     expect(failed(await checksFor({ wrongSchema: true }))).toEqual([
       "write reports the row count and the observed schema",
-      "streaming writes read an async iterable twice and widen the schema",
+      "a streaming write stores every batch and widens the schema",
     ]);
   });
 

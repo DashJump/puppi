@@ -2,12 +2,16 @@ import { createHash } from "node:crypto";
 
 import {
   baseType,
-  commitStorageRef,
+  dropTables,
+  indexedPageKeys,
+  isAsyncBatches,
   isPageKey,
   PAGE_MARK,
   pageIndexRef,
   pageStorageRef,
+  parseStorageRef,
   RowDigest,
+  writeResult,
 } from "@puppi/adapter-storage";
 import { type Column, type Destination, read, type Row, write, type WriteResult } from "@puppi/sdk";
 
@@ -30,21 +34,6 @@ const MAX_PARAMS = 65_535;
  * `read` omits it. A materialization column of this name is refused.
  */
 const ROW_ID = "_puppi_row";
-
-interface StorageRef {
-  schema: string;
-  table: string;
-}
-
-function parseStorageRef(ref: string): StorageRef {
-  const parts = ref.split(".");
-
-  if (parts.length !== 2 || !parts[0] || !parts[1]) {
-    throw new Error(`malformed mysql storage_ref: ${ref} (want "<schema>.<table>")`);
-  }
-
-  return { schema: parts[0], table: parts[1] };
-}
 
 function quote(identifier: string): string {
   return `\`${identifier.replaceAll("`", "``")}\``;
@@ -137,10 +126,6 @@ function withoutRowId(row: Row): Row {
   return copy;
 }
 
-function isAsyncBatches(rows: Row[] | AsyncIterable<Row[]>): rows is AsyncIterable<Row[]> {
-  return !Array.isArray(rows);
-}
-
 /** MySQL storage adapter. One materialization is one table. */
 class MysqlAdapter implements Destination {
   private readonly pool: Pool;
@@ -185,7 +170,7 @@ class MysqlAdapter implements Destination {
   /** Reads a table back, without `_puppi_row`. How a destination re-emits its upstream. */
   @read
   async read(storageRef: string): Promise<Row[]> {
-    const { schema, table } = parseStorageRef(storageRef);
+    const { prefix: schema, name: table } = parseStorageRef(storageRef);
     const rows = await this.query(`SELECT * FROM ${quote(schema)}.${quote(table)}`);
 
     return rows.map(withoutRowId);
@@ -198,21 +183,20 @@ class MysqlAdapter implements Destination {
    */
   @write
   async drop(storageRef: string, options?: { pages?: boolean }): Promise<void> {
-    const { schema, table } = parseStorageRef(storageRef);
-    const commit = parseStorageRef(commitStorageRef(storageRef));
-    const names = new Set<string>([table]);
+    const { prefix: schema, name: table } = parseStorageRef(storageRef);
+    let siblings: string[] = [];
+    let indexedPages: string[] = [];
 
     if (options?.pages !== false) {
       const pages = await this.pageTables(schema, table);
-      const siblings = await this.siblingNames(schema, table);
-      const index = parseStorageRef(pageIndexRef(storageRef)).table;
 
-      for (const name of [index, ...siblings, ...pages.map((page) => page.name)]) names.add(name);
+      siblings = await this.siblingNames(schema, table);
+      indexedPages = pages.map((page) => page.name);
     }
 
-    for (const name of names) await this.dropTable(schema, name);
+    const dropped = dropTables(storageRef, { pages: options?.pages, siblings, indexedPages });
 
-    await this.dropTable(commit.schema, commit.table);
+    for (const name of dropped.tables) await this.dropTable(dropped.schema, name);
   }
 
   async close(): Promise<void> {
@@ -237,7 +221,7 @@ class MysqlAdapter implements Destination {
     digest: RowDigest,
     insert: (target: string) => Promise<void>,
   ): Promise<WriteResult> {
-    const { schema, table } = parseStorageRef(storageRef);
+    const { prefix: schema, name: table } = parseStorageRef(storageRef);
     const observed = digest.schema();
     const target = `${quote(schema)}.${quote(table)}`;
     const stage = `${quote(schema)}.${quote(shadowName("s", schema, table))}`;
@@ -262,15 +246,7 @@ class MysqlAdapter implements Destination {
       throw error;
     }
 
-    return {
-      storage_ref: storageRef,
-      observed_schema: observed,
-      stats: {
-        row_count: digest.count,
-        bytes: await this.relationBytes(schema, table),
-        content_hash: digest.hash(),
-      },
-    };
+    return writeResult(storageRef, digest, await this.relationBytes(schema, table));
   }
 
   /** PlanetScale rejects CREATE DATABASE. A prefix equal to the connected database is already there. */
@@ -338,12 +314,12 @@ class MysqlAdapter implements Destination {
     table: string,
   ): Promise<{ key: string; name: string }[]> {
     const storageRef = `${schema}.${table}`;
-    const indexed = await this.indexedPageKeys(storageRef);
+    const indexed = await this.pageKeysFromIndex(storageRef);
 
     if (indexed.length > 0) {
       return indexed.map((key) => ({
         key,
-        name: parseStorageRef(pageStorageRef(storageRef, key)).table,
+        name: parseStorageRef(pageStorageRef(storageRef, key)).name,
       }));
     }
 
@@ -357,11 +333,11 @@ class MysqlAdapter implements Destination {
     return pages;
   }
 
-  private async indexedPageKeys(storageRef: string): Promise<string[]> {
+  private async pageKeysFromIndex(storageRef: string): Promise<string[]> {
     try {
       const raw = (await this.read(pageIndexRef(storageRef)))[0]?.["keys"];
 
-      return typeof raw === "string" && raw !== "" ? raw.split(",").filter(isPageKey) : [];
+      return indexedPageKeys(raw);
     } catch (error) {
       if (isMissing(error)) return [];
       throw error;
