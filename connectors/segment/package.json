@@ -1,6 +1,6 @@
 {
   "name": "@puppi/adapter-segment",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Source connector for the Segment Public API: bearer token, US or EU host, cursor pages of sources, destinations, warehouses, and tracking plans.",
   "homepage": "https://github.com/DashJump/puppi",
   "bugs": {

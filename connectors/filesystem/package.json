@@ -1,6 +1,6 @@
 {
   "name": "@puppi/adapter-filesystem",
-  "version": "0.1.2",
+  "version": "0.1.3",
   "description": "Parquet files under a directory on the machine that runs the attempt.",
   "homepage": "https://github.com/DashJump/puppi",
   "bugs": {
