@@ -1,0 +1,264 @@
+[
+  {
+    "name": "host form",
+    "config": { "host": "db.internal", "port": 3307, "database": "app", "user": "app" },
+    "secrets": { "password": "s3cret" },
+    "parameters": {
+      "host": "db.internal",
+      "port": 3307,
+      "database": "app",
+      "user": "app",
+      "password": "s3cret",
+      "ssl": false
+    }
+  },
+  {
+    "name": "defaults",
+    "config": {},
+    "secrets": {},
+    "parameters": {
+      "host": "127.0.0.1",
+      "port": 3306,
+      "database": null,
+      "user": "root",
+      "password": null,
+      "ssl": false
+    }
+  },
+  {
+    "name": "planetscale url",
+    "config": {},
+    "secrets": {
+      "url": "mysql://alex:AbC123dEf@aws.connect.psdb.cloud/mydb?ssl={\"rejectUnauthorized\":true}"
+    },
+    "parameters": {
+      "host": "aws.connect.psdb.cloud",
+      "port": 3306,
+      "database": "mydb",
+      "user": "alex",
+      "password": "AbC123dEf",
+      "ssl": { "rejectUnauthorized": true }
+    }
+  },
+  {
+    "name": "mariadb url",
+    "config": {},
+    "secrets": { "url": "mysql://app:secret@db.example:3306/app" },
+    "parameters": {
+      "host": "db.example",
+      "port": 3306,
+      "database": "app",
+      "user": "app",
+      "password": "secret",
+      "ssl": false
+    }
+  },
+  {
+    "name": "url and ssl",
+    "config": { "ssl": true },
+    "secrets": { "url": "mysql://root:secret@db.example:3306/app" },
+    "parameters": {
+      "host": "db.example",
+      "port": 3306,
+      "database": "app",
+      "user": "root",
+      "password": "secret",
+      "ssl": { "rejectUnauthorized": true, "verifyIdentity": true }
+    }
+  },
+  {
+    "name": "url with host",
+    "config": { "host": "127.0.0.1", "ssl": true },
+    "secrets": {
+      "url": "mysql://root:secret@db.example:3306/app",
+      "password": "not-used"
+    },
+    "throw": "whole connection"
+  },
+  {
+    "name": "ssl against url ssl",
+    "config": { "ssl": false },
+    "secrets": { "url": "mysql://root:secret@db.example/app?sslmode=require" },
+    "throw": "sslmode=require"
+  },
+  {
+    "name": "url in config",
+    "config": { "url": "mysql://db.example/app" },
+    "secrets": {},
+    "throw": "secret"
+  },
+  {
+    "name": "host with ssl",
+    "config": {
+      "host": "db.example",
+      "database": "app",
+      "user": "app",
+      "ssl": true
+    },
+    "secrets": { "password": "s3cret" },
+    "parameters": {
+      "host": "db.example",
+      "port": 3306,
+      "database": "app",
+      "user": "app",
+      "password": "s3cret",
+      "ssl": { "rejectUnauthorized": true, "verifyIdentity": true }
+    }
+  },
+  {
+    "name": "ssl off",
+    "config": { "host": "127.0.0.1", "ssl": false },
+    "secrets": { "password": "s3cret" },
+    "parameters": {
+      "host": "127.0.0.1",
+      "port": 3306,
+      "database": null,
+      "user": "root",
+      "password": "s3cret",
+      "ssl": false
+    }
+  },
+  {
+    "name": "empty url and ssl",
+    "config": {
+      "host": "10.0.0.2",
+      "port": 3306,
+      "database": "app",
+      "user": "app",
+      "url": "",
+      "ssl": ""
+    },
+    "secrets": { "url": "", "password": "s3cret" },
+    "parameters": {
+      "host": "10.0.0.2",
+      "port": 3306,
+      "database": "app",
+      "user": "app",
+      "password": "s3cret",
+      "ssl": false
+    }
+  },
+  {
+    "name": "ca secret",
+    "config": { "host": "db.example", "database": "app", "user": "root" },
+    "secrets": {
+      "password": "s3cret",
+      "ca": "-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----\n"
+    },
+    "parameters": {
+      "host": "db.example",
+      "port": 3306,
+      "database": "app",
+      "user": "root",
+      "password": "s3cret",
+      "ssl": {
+        "ca": "-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----\n",
+        "rejectUnauthorized": true,
+        "verifyIdentity": true
+      }
+    }
+  },
+  {
+    "name": "ca replaces no-verify",
+    "config": {},
+    "secrets": {
+      "url": "mysql://root:secret@db.example:3306/app?ssl={\"rejectUnauthorized\":false}",
+      "ca": "-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----\n"
+    },
+    "parameters": {
+      "host": "db.example",
+      "port": 3306,
+      "database": "app",
+      "user": "root",
+      "password": "secret",
+      "ssl": {
+        "ca": "-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----\n",
+        "rejectUnauthorized": true,
+        "verifyIdentity": true
+      }
+    }
+  },
+  {
+    "name": "ca with sslmode require",
+    "config": {},
+    "secrets": {
+      "url": "mysql://root:secret@db.example:3306/app?sslmode=require",
+      "ca": "-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----\n"
+    },
+    "parameters": {
+      "host": "db.example",
+      "port": 3306,
+      "database": "app",
+      "user": "root",
+      "password": "secret",
+      "ssl": {
+        "ca": "-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----\n",
+        "rejectUnauthorized": true,
+        "verifyIdentity": true
+      }
+    }
+  },
+  {
+    "name": "ca with ssl true",
+    "config": { "host": "db.example", "database": "app", "user": "root", "ssl": true },
+    "secrets": {
+      "password": "s3cret",
+      "ca": "-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----\n"
+    },
+    "parameters": {
+      "host": "db.example",
+      "port": 3306,
+      "database": "app",
+      "user": "root",
+      "password": "s3cret",
+      "ssl": {
+        "ca": "-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----\n",
+        "rejectUnauthorized": true,
+        "verifyIdentity": true
+      }
+    }
+  },
+  {
+    "name": "empty ca",
+    "config": { "host": "10.0.0.2", "database": "app", "user": "app" },
+    "secrets": { "password": "s3cret", "ca": "" },
+    "parameters": {
+      "host": "10.0.0.2",
+      "port": 3306,
+      "database": "app",
+      "user": "app",
+      "password": "s3cret",
+      "ssl": false
+    }
+  },
+  {
+    "name": "ca in config",
+    "config": { "ca": "-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----\n" },
+    "secrets": {},
+    "throw": "secret_refs.ca"
+  },
+  {
+    "name": "ca with ssl false",
+    "config": { "host": "db.example", "ssl": false },
+    "secrets": { "ca": "-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----\n" },
+    "throw": "ssl: false"
+  },
+  {
+    "name": "ca with ssl false in the url",
+    "config": {},
+    "secrets": {
+      "url": "mysql://root:secret@db.example:3306/app?ssl=false",
+      "ca": "-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----\n"
+    },
+    "throw": "ssl=false"
+  },
+  {
+    "name": "ca with sslmode disable",
+    "config": {},
+    "secrets": {
+      "url": "mysql://root:secret@db.example:3306/app?sslmode=disable",
+      "ca": "-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----\n"
+    },
+    "throw": "sslmode=disable"
+  }
+]
