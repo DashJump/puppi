@@ -21,10 +21,95 @@
  *   NPM_TOKEN=… pnpm publish:packages
  */
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
-import { pathToFileURL } from "node:url";
+import { join, relative, resolve, sep } from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
+
+const REPO_ROOT = fileURLToPath(new URL("../..", import.meta.url));
+const REPO_HOMEPAGE = "https://github.com/DashJump/puppi";
+const REPO_BUGS = "https://github.com/DashJump/puppi/issues";
+const REPO_GIT_URL = "git+https://github.com/DashJump/puppi.git";
+const REQUIRED_LICENSE = "Apache-2.0";
+const REQUIRED_NODE = ">=26";
+
+/**
+ * Checks every workspace package against the npm publish contract.
+ *
+ * Connector packages must be public. Every public package must declare
+ * license, description, homepage, bugs, repository.directory,
+ * publishConfig.access, engines.node, `files` covering `dist` and `README.md`,
+ * and have a `README.md` on disk.
+ */
+export function validatePublishMetadata(packages, rootDir = REPO_ROOT) {
+  const errors = [];
+
+  for (const pkg of packages) {
+    const rel = relative(rootDir, pkg.path).split(sep).join("/");
+
+    if (rel.startsWith("connectors/") && pkg.private === true) {
+      errors.push(
+        `${pkg.name} (${rel}/package.json): remove "private": true so connector publishes`,
+      );
+    } else if (pkg.private === true) {
+      continue;
+    }
+
+    const manifest =
+      pkg.manifest ?? JSON.parse(readFileSync(join(pkg.path, "package.json"), "utf8"));
+    const label = `${pkg.name} (${rel}/package.json)`;
+
+    if (typeof manifest.description !== "string" || manifest.description.trim() === "") {
+      errors.push(`${label}: add a non-empty "description"`);
+    }
+
+    if (manifest.license !== REQUIRED_LICENSE) {
+      errors.push(`${label}: set "license": ${JSON.stringify(REQUIRED_LICENSE)}`);
+    }
+
+    if (manifest.homepage !== REPO_HOMEPAGE) {
+      errors.push(`${label}: set "homepage": ${JSON.stringify(REPO_HOMEPAGE)}`);
+    }
+
+    if (manifest.bugs?.url !== REPO_BUGS) {
+      errors.push(`${label}: set "bugs": { "url": ${JSON.stringify(REPO_BUGS)} }`);
+    }
+
+    if (
+      manifest.repository?.type !== "git" ||
+      manifest.repository?.url !== REPO_GIT_URL ||
+      manifest.repository?.directory !== rel
+    ) {
+      errors.push(
+        `${label}: set "repository" with type "git", url ${JSON.stringify(REPO_GIT_URL)}, and directory ${JSON.stringify(rel)}`,
+      );
+    }
+
+    if (manifest.publishConfig?.access !== "public") {
+      errors.push(`${label}: set "publishConfig": { "access": "public" }`);
+    }
+
+    if (manifest.engines?.node !== REQUIRED_NODE) {
+      errors.push(`${label}: set "engines": { "node": ${JSON.stringify(REQUIRED_NODE)} }`);
+    }
+
+    if (
+      !Array.isArray(manifest.files) ||
+      !manifest.files.includes("dist") ||
+      !manifest.files.includes("README.md")
+    ) {
+      errors.push(`${label}: include "dist" and "README.md" in "files"`);
+    }
+
+    if (!existsSync(join(pkg.path, "README.md"))) {
+      errors.push(`${pkg.name} (${rel}/README.md): add README.md`);
+    }
+  }
+
+  if (errors.length > 0) {
+    throw new Error(`Publish metadata check failed:\n${errors.join("\n")}`);
+  }
+}
 
 /**
  * Public workspace packages, dependencies first.
@@ -113,6 +198,7 @@ export function workspacePackages() {
       path: pkg.path,
       private: pkg.private === true || manifest.private === true,
       dependencies: manifest.dependencies ?? {},
+      manifest,
     };
   });
 }
@@ -270,6 +356,7 @@ function main() {
     }
 
     assertPublishable({ dryRun });
+    validatePublishMetadata(listed);
 
     const byName = new Map(listed.map((pkg) => [pkg.name, pkg]));
     const childEnv = publishEnv({ dryRun });

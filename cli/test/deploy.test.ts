@@ -98,7 +98,7 @@ describe("puppi deploy", () => {
     const posted = stubDefaultEnvironment({ exists: false });
 
     expect(await deployDefault()).toBe(0);
-    expect(posted).toEqual([{ name: "default", executor: "hosted", storage_prefix: "default" }]);
+    expect(posted).toEqual([{ name: "default", executor: "hosted" }]);
     expect(printed.map((write) => write.text).join("")).toContain(
       "deployed d1 and activated it in default",
     );
@@ -153,7 +153,7 @@ function stubDefaultEnvironment(options: { exists: boolean }): Record<string, un
         data: {
           name: body["name"],
           executor: body["executor"],
-          storage_prefix: body["storage_prefix"],
+          storage_prefix: "p9f3c1a0b7e24d6c8a1f05e9b3d7c2a4e6b8d0f1a3c5e7b9d1f3a5c7e9b1d3f5",
         },
       });
     }

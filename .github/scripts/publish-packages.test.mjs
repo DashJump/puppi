@@ -4,7 +4,15 @@
  */
 import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, rmSync, statSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -246,6 +254,73 @@ void test("publishEnv's npmrc is gone after the process exits", async () => {
   assert.equal(npmrc.endsWith("/npmrc"), true);
   assert.equal(stdout.includes(TOKEN), false);
   assert.equal(existsSync(npmrc), false);
+});
+
+void test("every workspace package satisfies npm publish metadata", async () => {
+  const { validatePublishMetadata, workspacePackages } = await import("./publish-packages.mjs");
+
+  validatePublishMetadata(workspacePackages(), root);
+});
+
+void test("validatePublishMetadata refuses a private connector", async () => {
+  const { validatePublishMetadata } = await import("./publish-packages.mjs");
+  const dir = mkdtempSync(join(tmpdir(), "puppi-meta-"));
+
+  try {
+    const connectorDir = join(dir, "connectors", "acme");
+    mkdirSync(connectorDir, { recursive: true });
+    writeFileSync(
+      join(connectorDir, "package.json"),
+      JSON.stringify({ name: "@puppi/adapter-acme", private: true }),
+    );
+
+    assert.throws(
+      () =>
+        validatePublishMetadata(
+          [{ name: "@puppi/adapter-acme", path: connectorDir, private: true }],
+          dir,
+        ),
+      /remove "private": true so connector publishes/,
+    );
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+void test("validatePublishMetadata refuses missing npm metadata and README.md", async () => {
+  const { validatePublishMetadata } = await import("./publish-packages.mjs");
+  const dir = mkdtempSync(join(tmpdir(), "puppi-meta-"));
+
+  try {
+    const pkgDir = join(dir, "connectors", "acme");
+    mkdirSync(pkgDir, { recursive: true });
+    writeFileSync(join(pkgDir, "package.json"), JSON.stringify({ name: "@puppi/adapter-acme" }));
+
+    assert.throws(
+      () =>
+        validatePublishMetadata(
+          [{ name: "@puppi/adapter-acme", path: pkgDir, private: false }],
+          dir,
+        ),
+      (error) => {
+        const message = String(error);
+
+        assert.match(message, /add a non-empty "description"/);
+        assert.match(message, /set "license": "Apache-2.0"/);
+        assert.match(message, /set "homepage"/);
+        assert.match(message, /set "bugs"/);
+        assert.match(message, /set "repository"[\s\S]*"connectors\/acme"/);
+        assert.match(message, /set "publishConfig"/);
+        assert.match(message, /set "engines"/);
+        assert.match(message, /include "dist" and "README\.md" in "files"/);
+        assert.match(message, /add README\.md/);
+
+        return true;
+      },
+    );
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 function runNode(source, options = {}) {

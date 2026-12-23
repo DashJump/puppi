@@ -1,0 +1,6 @@
+{
+  "data": {
+    "sources": [{ "id": "src_1", "slug": "web", "name": "Website" }],
+    "pagination": { "current": "MA==", "next": "Mw==", "totalEntries": 2 }
+  }
+}
