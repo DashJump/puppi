@@ -1,0 +1,5 @@
+{
+  "name": "dynamic-import",
+  "private": true,
+  "type": "module"
+}
