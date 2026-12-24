@@ -1,8 +1,15 @@
 {
   "name": "@puppi/adapter-open-meteo",
   "version": "0.1.2",
-  "description": "Source connector for Open-Meteo forecast, geocoding, and archive APIs.",
-  "homepage": "https://github.com/DashJump/puppi",
+  "description": "Open-Meteo connector for Puppi TypeScript data pipelines",
+  "keywords": [
+    "connector",
+    "data-pipelines",
+    "etl",
+    "open-meteo",
+    "typescript"
+  ],
+  "homepage": "https://puppi.dev",
   "bugs": {
     "url": "https://github.com/DashJump/puppi/issues"
   },

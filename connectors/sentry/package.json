@@ -1,8 +1,15 @@
 {
   "name": "@puppi/adapter-sentry",
   "version": "0.1.2",
-  "description": "Source connector for the Sentry web API: bearer auth token, cursor pages of organization projects, organization issues, and one project's events.",
-  "homepage": "https://github.com/DashJump/puppi",
+  "description": "Sentry connector for Puppi TypeScript data pipelines",
+  "keywords": [
+    "connector",
+    "data-pipelines",
+    "etl",
+    "sentry",
+    "typescript"
+  ],
+  "homepage": "https://puppi.dev",
   "bugs": {
     "url": "https://github.com/DashJump/puppi/issues"
   },
