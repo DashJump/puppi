@@ -1,0 +1,160 @@
+[
+  {
+    "name": "atlas srv",
+    "config": { "database": "app" },
+    "secrets": {
+      "url": "mongodb+srv://user:s3cret-value@cluster0.example.mongodb.net/?retryWrites=true&w=majority"
+    },
+    "database": "app",
+    "tls": false,
+    "ca": false
+  },
+  {
+    "name": "atlas srv with a ca",
+    "config": { "database": "app" },
+    "secrets": {
+      "url": "mongodb+srv://user:s3cret-value@cluster0.example.mongodb.net/?retryWrites=true&w=majority",
+      "ca": "-----BEGIN CERTIFICATE-----\nY2E=\n-----END CERTIFICATE-----\n"
+    },
+    "database": "app",
+    "tls": true,
+    "ca": true
+  },
+  {
+    "name": "database from the url path",
+    "config": {},
+    "secrets": { "url": "mongodb://user:s3cret-value@db.internal:27017/app" },
+    "database": "app",
+    "tls": false,
+    "ca": false
+  },
+  {
+    "name": "config database matches the url",
+    "config": { "database": "app" },
+    "secrets": { "url": "mongodb://user:s3cret-value@db.internal:27017/app" },
+    "database": "app",
+    "tls": false,
+    "ca": false
+  },
+  {
+    "name": "empty ca is unset",
+    "config": { "database": "app" },
+    "secrets": {
+      "url": "mongodb+srv://user:s3cret-value@cluster0.example.mongodb.net/",
+      "ca": "  "
+    },
+    "database": "app",
+    "tls": false,
+    "ca": false
+  },
+  {
+    "name": "trimmed url",
+    "config": { "database": "app" },
+    "secrets": { "url": " mongodb://user:s3cret-value@db.internal:27017/app\n" },
+    "database": "app",
+    "url": "mongodb://user:s3cret-value@db.internal:27017/app",
+    "tls": false,
+    "ca": false
+  },
+  {
+    "name": "direct url with a ca",
+    "config": {},
+    "secrets": {
+      "url": "mongodb://user:s3cret-value@db.internal:27017/app",
+      "ca": "-----BEGIN CERTIFICATE-----\nY2E=\n-----END CERTIFICATE-----\n"
+    },
+    "database": "app",
+    "tls": true,
+    "ca": true
+  },
+  {
+    "name": "url and config name different databases",
+    "config": { "database": "other" },
+    "secrets": { "url": "mongodb://user:s3cret-value@db.internal:27017/app" },
+    "throw": "config.database"
+  },
+  {
+    "name": "url in config",
+    "config": { "url": "mongodb://user:s3cret-value@db.internal:27017/app" },
+    "secrets": {},
+    "throw": "secret"
+  },
+  {
+    "name": "ca in config",
+    "config": {
+      "database": "app",
+      "ca": "-----BEGIN CERTIFICATE-----\nY2E=\n-----END CERTIFICATE-----\n"
+    },
+    "secrets": { "url": "mongodb://user:s3cret-value@db.internal:27017/app" },
+    "throw": "secret"
+  },
+  {
+    "name": "missing url",
+    "config": { "database": "app" },
+    "secrets": {},
+    "throw": "required"
+  },
+  {
+    "name": "blank url",
+    "config": { "database": "app" },
+    "secrets": { "url": "  " },
+    "throw": "required"
+  },
+  {
+    "name": "missing database",
+    "config": {},
+    "secrets": { "url": "mongodb+srv://user:s3cret-value@cluster0.example.mongodb.net/" },
+    "throw": "database is required"
+  },
+  {
+    "name": "tls disabled with a ca",
+    "config": { "database": "app" },
+    "secrets": {
+      "url": "mongodb://user:s3cret-value@db.internal:27017/app?tls=false",
+      "ca": "-----BEGIN CERTIFICATE-----\nY2E=\n-----END CERTIFICATE-----\n"
+    },
+    "throw": "disables tls"
+  },
+  {
+    "name": "ssl disabled with a ca",
+    "config": { "database": "app" },
+    "secrets": {
+      "url": "mongodb://user:s3cret-value@db.internal:27017/app?ssl=false",
+      "ca": "-----BEGIN CERTIFICATE-----\nY2E=\n-----END CERTIFICATE-----\n"
+    },
+    "throw": "disables tls"
+  },
+  {
+    "name": "tlsInsecure with a ca",
+    "config": { "database": "app" },
+    "secrets": {
+      "url": "mongodb://user:s3cret-value@db.internal:27017/app?tlsInsecure=true",
+      "ca": "-----BEGIN CERTIFICATE-----\nY2E=\n-----END CERTIFICATE-----\n"
+    },
+    "throw": "certificate checks off"
+  },
+  {
+    "name": "invalid certificates with a ca",
+    "config": { "database": "app" },
+    "secrets": {
+      "url": "mongodb://user:s3cret-value@db.internal:27017/app?tlsAllowInvalidCertificates=true",
+      "ca": "-----BEGIN CERTIFICATE-----\nY2E=\n-----END CERTIFICATE-----\n"
+    },
+    "throw": "certificate checks off"
+  },
+  {
+    "name": "invalid hostnames with a ca",
+    "config": { "database": "app" },
+    "secrets": {
+      "url": "mongodb://user:s3cret-value@db.internal:27017/app?tlsAllowInvalidHostnames=true",
+      "ca": "-----BEGIN CERTIFICATE-----\nY2E=\n-----END CERTIFICATE-----\n"
+    },
+    "throw": "certificate checks off"
+  },
+  {
+    "name": "wrong scheme",
+    "config": { "database": "app" },
+    "secrets": { "url": "http://user:s3cret-value@db.internal/app" },
+    "throw": "mongodb+srv"
+  }
+]
