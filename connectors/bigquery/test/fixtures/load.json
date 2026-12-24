@@ -1,0 +1,13 @@
+{
+  "sourceFormat": "NEWLINE_DELIMITED_JSON",
+  "writeDisposition": "WRITE_TRUNCATE",
+  "location": "US",
+  "fields": [
+    { "name": "id", "type": "STRING", "mode": "NULLABLE" },
+    { "name": "n", "type": "INT64", "mode": "NULLABLE" },
+    { "name": "f", "type": "FLOAT64", "mode": "NULLABLE" },
+    { "name": "ok", "type": "BOOL", "mode": "NULLABLE" },
+    { "name": "tags", "type": "JSON", "mode": "NULLABLE" },
+    { "name": "nothing", "type": "STRING", "mode": "NULLABLE" }
+  ]
+}
