@@ -129,7 +129,20 @@ describe("signed writes", () => {
         id: "e1",
         name: "prod",
         kind: "persistent",
-        storage_prefix: "prod",
+        storage_prefix: "out",
+        strict: false,
+        schedules_paused: false,
+        executor: "remote",
+        signature: null,
+        signing_key: null,
+        active_deployment_id: null,
+        inserted_at: "2026-10-16T00:00:00Z",
+      },
+      "PUT /environments/prod/signature": {
+        id: "e1",
+        name: "prod",
+        kind: "persistent",
+        storage_prefix: "out",
         strict: false,
         schedules_paused: false,
         executor: "remote",
@@ -152,14 +165,26 @@ describe("signed writes", () => {
     expect(await run("env", "create", "prod", "--executor", "remote")).toBe(0);
 
     const created = calls.find((call) => call.method === "POST")?.body as {
+      name?: string;
+      storage_prefix?: string;
+      signature?: string;
+    };
+    const signed = calls.find((call) => call.method === "PUT")?.body as {
       signature: string;
       signing_key: string;
     };
 
-    expect(created.signing_key).toBe(key.id);
-    expect(created.signature).toEqual(expect.any(String));
-    expect(created.signature.length).toBeGreaterThan(0);
+    expect(created).toEqual({ name: "prod", executor: "remote" });
+    expect(created).not.toHaveProperty("storage_prefix");
+    expect(created).not.toHaveProperty("signature");
+    expect(calls.filter((call) => call.method === "PUT").map((call) => call.path)).toEqual([
+      "/environments/prod/signature",
+    ]);
+    expect(signed.signing_key).toBe(key.id);
+    expect(signed.signature).toEqual(expect.any(String));
+    expect(signed.signature.length).toBeGreaterThan(0);
     expect(stdout).toContain("signed by");
+    expect(stdout).toContain("storage prefix out");
 
     await writeFile(
       join(dir, "puppi.config.ts"),
@@ -187,7 +212,8 @@ describe("signed writes", () => {
       ),
     ).toBe(0);
 
-    const bound = calls.find((call) => call.method === "PUT")?.body as {
+    const bound = calls.find((call) => call.path === "/environments/prod/bindings/warehouse")
+      ?.body as {
       signature: string;
       signing_key: string;
     };
@@ -347,7 +373,11 @@ describe("signed writes", () => {
     expect(await run("env", "create", "prod", "--executor", "remote")).toBe(0);
     expect(stderr).toContain(REMOTE_UNSIGNED);
     expect(stderr).not.toContain("NOT SIGNED");
-    expect(calls.find((call) => call.method === "POST")?.body).not.toHaveProperty("signature");
+    expect(calls.find((call) => call.method === "POST")?.body).toEqual({
+      name: "prod",
+      executor: "remote",
+    });
+    expect(calls.some((call) => call.method === "PUT")).toBe(false);
   });
 
   it("lets PUPPI_SIGNING_KEY beat --signing-key, and a missing key file is an error", async () => {
@@ -362,7 +392,20 @@ describe("signed writes", () => {
         id: "e1",
         name: "prod",
         kind: "persistent",
-        storage_prefix: "prod",
+        storage_prefix: "out",
+        strict: false,
+        schedules_paused: false,
+        executor: "hosted",
+        signature: null,
+        signing_key: null,
+        active_deployment_id: null,
+        inserted_at: "2026-10-16T00:00:00Z",
+      },
+      "PUT /environments/prod/signature": {
+        id: "e1",
+        name: "prod",
+        kind: "persistent",
+        storage_prefix: "out",
         strict: false,
         schedules_paused: false,
         executor: "hosted",
@@ -377,9 +420,14 @@ describe("signed writes", () => {
     const created = calls.find((call) => call.method === "POST")?.body as
       | { signing_key?: string; executor?: string }
       | undefined;
+    const signed = calls.find((call) => call.path === "/environments/prod/signature")?.body as
+      | { signing_key?: string }
+      | undefined;
 
-    expect(created?.signing_key).toBe(envKey.id);
+    expect(created).not.toHaveProperty("signing_key");
+    expect(created).not.toHaveProperty("storage_prefix");
     expect(created).toMatchObject({ executor: "hosted" });
+    expect(signed?.signing_key).toBe(envKey.id);
 
     delete process.env["PUPPI_SIGNING_KEY"];
     process.env["PUPPI_SIGNING_KEY_FILE"] = join(dir, "missing-key");

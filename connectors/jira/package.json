@@ -1,8 +1,15 @@
 {
   "name": "@puppi/adapter-jira",
-  "version": "0.1.1",
-  "description": "Source connector for Jira Cloud issue search: bearer access token, nextPageToken pages on GET /rest/api/3/search/jql.",
-  "homepage": "https://github.com/DashJump/puppi",
+  "version": "0.1.2",
+  "description": "Jira connector for Puppi TypeScript data pipelines",
+  "keywords": [
+    "connector",
+    "data-pipelines",
+    "etl",
+    "jira",
+    "typescript"
+  ],
+  "homepage": "https://puppi.dev",
   "bugs": {
     "url": "https://github.com/DashJump/puppi/issues"
   },

@@ -1,8 +1,15 @@
 {
   "name": "@puppi/adapter-notion",
-  "version": "0.1.1",
-  "description": "Source connector for the Notion API: bearer integration token, Notion-Version header, cursor pages of users, search, and data source queries.",
-  "homepage": "https://github.com/DashJump/puppi",
+  "version": "0.1.2",
+  "description": "Notion connector for Puppi TypeScript data pipelines",
+  "keywords": [
+    "connector",
+    "data-pipelines",
+    "etl",
+    "notion",
+    "typescript"
+  ],
+  "homepage": "https://puppi.dev",
   "bugs": {
     "url": "https://github.com/DashJump/puppi/issues"
   },

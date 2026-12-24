@@ -1,0 +1,3422 @@
+{
+  "openapi": "3.0.3",
+  "info": {
+    "version": "74.1.0",
+    "x-logo": {
+      "url": "https://assets.twilio.com/public_assets/segment-assets/1.0.0/logos/twilio-segment.webp",
+      "backgroundColor": "#ebf4ff",
+      "altText": "Twilio Segment logo"
+    },
+    "contact": {
+      "email": "friends@segment.com",
+      "name": "Segment",
+      "url": "https://docs.segmentapis.com"
+    },
+    "title": "Segment Public API",
+    "description": "The Segment Public API helps you manage your Segment Workspaces and its resources. You can use the API to perform CRUD (create, read, update, delete) operations at no extra charge. This includes working with resources such as Sources, Destinations, Warehouses, Tracking Plans, and the Segment Destinations and Sources Catalogs.\n\nAll CRUD endpoints in the API follow REST conventions and use standard HTTP methods. Different URL endpoints represent different resources in a Workspace.\n\nSee the next sections for more information on how to use the Segment Public API.\n"
+  },
+  "servers": [
+    {
+      "description": "Production",
+      "url": "https://api.segmentapis.com"
+    }
+  ],
+  "security": [
+    {
+      "token": []
+    }
+  ],
+  "tags": [
+    {
+      "name": "Warehouses",
+      "description": "A Warehouse is a central repository of data collected from one or more Sources. This is what commonly comes to mind when you think about a relational database: structured data that fits into rows and columns.\n\nUsing the Segment Public API, you can create, delete, update, list, validate and connect Warehouses.\n"
+    },
+    {
+      "name": "Sources",
+      "description": "In Segment, you create a Source (or more than one!) for each website or app you want to track. While it’s not required that you have a single Source for each server, site or app, Segment recommends that you create a Source for each unique source of data.\n\n## Migrate from the Config API\n\nLike the Segment Public API, the Config API has one endpoint to retrieve details about a Workspace. The [getSource endpoint](https://reference.segmentapis.com/#5a852761-54d5-46da-8437-6e14e63449f3) returns the following fields:\n\n| Config API     | Public API                                      |\n| -------------- | ----------------------------------------------- |\n| `name`         | See note on names vs IDs in the migration guide |\n| `name`         | `slug` (`workspace/` prefix removed)            |\n| `display_name` | `name`                                          |\n| `create_time`  | None                                            |\n\nTo migrate, replace any use of the Config API endpoints with the Segment Public API counterparts, using the field mappings in the table above.\n"
+    },
+    {
+      "name": "Tracking Plans",
+      "description": "A Tracking Plan is a data spec outlining the events and properties you intend to collect across your Segment Sources.\n\nThe Segment Tracking Plan feature allows you to validate your expected events against the live events that Segment receives. Segment generates violations when an event doesn’t match the spec’d event in the Tracking Plan.\n\nYou can store your Tracking Plans in your Workspace, and connect them to one or more Sources.\n\nUsing the Segment Public API, you can create, delete, update, list, and connect Tracking Plans and their Rules.\n\n## Migrate from the Config API\n\nThe [getTrackingPlan endpoint](https://reference.segmentapis.com/#1092fe01-379b-4ca1-8b1d-9f42b33d2899) returns the following fields:\n\n| Config API     | Public API  |\n| -------------- | ----------- |\n| `display_name` | `name`      |\n| `name`         | `slug`      |\n| `updateTime`   | `updatedAt` |\n| `createTime`   | `createdAt` |\n\nTo migrate, replace any use of the Config API endpoints with the Segment Public API counterparts, using the field mappings in the table above.\n"
+    },
+    {
+      "name": "Destinations",
+      "description": "Destinations receive data _from_ Segment.\n\nIn the Segment Public API, you can manipulate Destinations and the connections between Sources and Destinations, as well as list and inspect their relationships.\n\n## Migrate from the Config API\n\nLike Segment Public API, Config API allows creating, retrieving, updating and deleting Destination objects. See the table below for some key differences:\n\n| Config API     | Public API                                      |\n| -------------- | ----------------------------------------------- |\n| catalogId      | Not returned                                    |\n| config         | `settings`                                      |\n| connectionMode | Not returned                                    |\n| createTime     | Not returned                                    |\n| displayName    | `name`                                          |\n| enabled        | `enabled`                                       |\n| name           | See note on names vs IDs in the migration guide |\n| parent         | `sourceId` (prefix removed)                     |\n| updateTime     | Not returned                                    |\n\nTo migrate, replace any use of the Config API endpoints with the Segment Public API counterparts, using the field mappings in the table above.\n"
+    }
+  ],
+  "paths": {
+    "/sources": {
+      "get": {
+        "summary": "List Sources",
+        "parameters": [
+          {
+            "in": "query",
+            "required": false,
+            "name": "pagination",
+            "description": "Defines the pagination parameters.\n\nThis parameter exists in alpha.",
+            "schema": {
+              "$ref": "#/components/schemas/PaginationInput"
+            },
+            "example": "pagination.count=2"
+          }
+        ],
+        "deprecated": false,
+        "description": "Returns a list of Sources.",
+        "operationId": "listSources",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/vnd.segment.v1+json": {
+                "schema": {
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/ListSourcesV1Output"
+                    }
+                  }
+                },
+                "example": {
+                  "data": {
+                    "sources": [
+                      {
+                        "id": "qQEHquLrjRDN9j1ByrChyn",
+                        "slug": "swift",
+                        "name": "",
+                        "workspaceId": "9aQ1Lj62S4bomZKLF4DPqW",
+                        "enabled": true,
+                        "writeKeys": [
+                          "bEj5MzDqCkHYRqreZgbPuH"
+                        ],
+                        "metadata": {
+                          "id": "dZeHygTSD4",
+                          "slug": "swift",
+                          "name": "Apple",
+                          "categories": [
+                            "Mobile"
+                          ],
+                          "description": "The hassle-free way to add Segment analytics to your swift app (iOS, macOS, tvOS).",
+                          "logos": {
+                            "default": "https://cdn.filepicker.io/api/file/qWgSP5cpS7eeW2voq13u",
+                            "alt": "https://cdn.filepicker.io/api/file/qWgSP5cpS7eeW2voq13u",
+                            "mark": "https://cdn.filepicker.io/api/file/CoPDNKCgSlyYVeQow6JW"
+                          },
+                          "options": [],
+                          "isCloudEventSource": false
+                        },
+                        "settings": {},
+                        "labels": []
+                      },
+                      {
+                        "id": "rh5BDZp6QDHvXFCkibm1pR",
+                        "slug": "web",
+                        "name": "",
+                        "workspaceId": "9aQ1Lj62S4bomZKLF4DPqW",
+                        "enabled": true,
+                        "writeKeys": [
+                          "dfL8upyPumumx23SjgwHjs"
+                        ],
+                        "metadata": {
+                          "id": "IqDTy1TpoU",
+                          "slug": "javascript",
+                          "name": "Javascript",
+                          "categories": [
+                            "Website"
+                          ],
+                          "description": "This is our most flexible and powerful tracking system, using analytics.js.  Track and analyze information about your visitors and customers, and every action that they take, in any of our 140 integrations, business intelligence tools, or directly with SQL tools.",
+                          "logos": {
+                            "default": "https://cdn.filepicker.io/api/file/aRgo4XJQZausZxD4gZQq",
+                            "alt": "https://cdn.filepicker.io/api/file/aRgo4XJQZausZxD4gZQq",
+                            "mark": "https://cdn.filepicker.io/api/file/kBpmEoSSaakidAvoFmzd"
+                          },
+                          "options": [],
+                          "isCloudEventSource": false
+                        },
+                        "settings": {},
+                        "labels": []
+                      }
+                    ],
+                    "pagination": {
+                      "current": "MA==",
+                      "totalEntries": 2
+                    }
+                  }
+                }
+              },
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/ListSourcesV1Output"
+                    }
+                  }
+                },
+                "example": {
+                  "data": {
+                    "sources": [
+                      {
+                        "id": "qQEHquLrjRDN9j1ByrChyn",
+                        "slug": "swift",
+                        "name": "",
+                        "workspaceId": "9aQ1Lj62S4bomZKLF4DPqW",
+                        "enabled": true,
+                        "writeKeys": [
+                          "bEj5MzDqCkHYRqreZgbPuH"
+                        ],
+                        "metadata": {
+                          "id": "dZeHygTSD4",
+                          "slug": "swift",
+                          "name": "Apple",
+                          "categories": [
+                            "Mobile"
+                          ],
+                          "description": "The hassle-free way to add Segment analytics to your swift app (iOS, macOS, tvOS).",
+                          "logos": {
+                            "default": "https://cdn.filepicker.io/api/file/qWgSP5cpS7eeW2voq13u",
+                            "alt": "https://cdn.filepicker.io/api/file/qWgSP5cpS7eeW2voq13u",
+                            "mark": "https://cdn.filepicker.io/api/file/CoPDNKCgSlyYVeQow6JW"
+                          },
+                          "options": [],
+                          "isCloudEventSource": false
+                        },
+                        "settings": {},
+                        "labels": []
+                      },
+                      {
+                        "id": "rh5BDZp6QDHvXFCkibm1pR",
+                        "slug": "web",
+                        "name": "",
+                        "workspaceId": "9aQ1Lj62S4bomZKLF4DPqW",
+                        "enabled": true,
+                        "writeKeys": [
+                          "dfL8upyPumumx23SjgwHjs"
+                        ],
+                        "metadata": {
+                          "id": "IqDTy1TpoU",
+                          "slug": "javascript",
+                          "name": "Javascript",
+                          "categories": [
+                            "Website"
+                          ],
+                          "description": "This is our most flexible and powerful tracking system, using analytics.js.  Track and analyze information about your visitors and customers, and every action that they take, in any of our 140 integrations, business intelligence tools, or directly with SQL tools.",
+                          "logos": {
+                            "default": "https://cdn.filepicker.io/api/file/aRgo4XJQZausZxD4gZQq",
+                            "alt": "https://cdn.filepicker.io/api/file/aRgo4XJQZausZxD4gZQq",
+                            "mark": "https://cdn.filepicker.io/api/file/kBpmEoSSaakidAvoFmzd"
+                          },
+                          "options": [],
+                          "isCloudEventSource": false
+                        },
+                        "settings": {},
+                        "labels": []
+                      }
+                    ],
+                    "pagination": {
+                      "current": "MA==",
+                      "totalEntries": 2
+                    }
+                  }
+                }
+              },
+              "application/vnd.segment.v1beta+json": {
+                "schema": {
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/ListSourcesV1Output"
+                    }
+                  }
+                },
+                "example": {
+                  "data": {
+                    "sources": [
+                      {
+                        "id": "qQEHquLrjRDN9j1ByrChyn",
+                        "slug": "swift",
+                        "name": "",
+                        "workspaceId": "9aQ1Lj62S4bomZKLF4DPqW",
+                        "enabled": true,
+                        "writeKeys": [
+                          "bEj5MzDqCkHYRqreZgbPuH"
+                        ],
+                        "metadata": {
+                          "id": "dZeHygTSD4",
+                          "slug": "swift",
+                          "name": "Apple",
+                          "categories": [
+                            "Mobile"
+                          ],
+                          "description": "The hassle-free way to add Segment analytics to your swift app (iOS, macOS, tvOS).",
+                          "logos": {
+                            "default": "https://cdn.filepicker.io/api/file/qWgSP5cpS7eeW2voq13u",
+                            "alt": "https://cdn.filepicker.io/api/file/qWgSP5cpS7eeW2voq13u",
+                            "mark": "https://cdn.filepicker.io/api/file/CoPDNKCgSlyYVeQow6JW"
+                          },
+                          "options": [],
+                          "isCloudEventSource": false
+                        },
+                        "settings": {},
+                        "labels": []
+                      },
+                      {
+                        "id": "rh5BDZp6QDHvXFCkibm1pR",
+                        "slug": "web",
+                        "name": "",
+                        "workspaceId": "9aQ1Lj62S4bomZKLF4DPqW",
+                        "enabled": true,
+                        "writeKeys": [
+                          "dfL8upyPumumx23SjgwHjs"
+                        ],
+                        "metadata": {
+                          "id": "IqDTy1TpoU",
+                          "slug": "javascript",
+                          "name": "Javascript",
+                          "categories": [
+                            "Website"
+                          ],
+                          "description": "This is our most flexible and powerful tracking system, using analytics.js.  Track and analyze information about your visitors and customers, and every action that they take, in any of our 140 integrations, business intelligence tools, or directly with SQL tools.",
+                          "logos": {
+                            "default": "https://cdn.filepicker.io/api/file/aRgo4XJQZausZxD4gZQq",
+                            "alt": "https://cdn.filepicker.io/api/file/aRgo4XJQZausZxD4gZQq",
+                            "mark": "https://cdn.filepicker.io/api/file/kBpmEoSSaakidAvoFmzd"
+                          },
+                          "options": [],
+                          "isCloudEventSource": false
+                        },
+                        "settings": {},
+                        "labels": []
+                      }
+                    ],
+                    "pagination": {
+                      "current": "MA==",
+                      "totalEntries": 2
+                    }
+                  }
+                }
+              },
+              "application/vnd.segment.v1alpha+json": {
+                "schema": {
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/ListSourcesAlphaOutput"
+                    }
+                  }
+                },
+                "example": {
+                  "data": {
+                    "sources": [
+                      {
+                        "id": "qQEHquLrjRDN9j1ByrChyn",
+                        "slug": "swift",
+                        "name": "",
+                        "workspaceId": "9aQ1Lj62S4bomZKLF4DPqW",
+                        "enabled": true,
+                        "writeKeys": [
+                          "bEj5MzDqCkHYRqreZgbPuH"
+                        ],
+                        "metadata": {
+                          "id": "dZeHygTSD4",
+                          "slug": "swift",
+                          "name": "Apple",
+                          "categories": [
+                            "Mobile"
+                          ],
+                          "description": "The hassle-free way to add Segment analytics to your swift app (iOS, macOS, tvOS).",
+                          "logos": {
+                            "default": "https://cdn.filepicker.io/api/file/qWgSP5cpS7eeW2voq13u",
+                            "alt": "https://cdn.filepicker.io/api/file/qWgSP5cpS7eeW2voq13u",
+                            "mark": "https://cdn.filepicker.io/api/file/CoPDNKCgSlyYVeQow6JW"
+                          },
+                          "options": [],
+                          "isCloudEventSource": false
+                        },
+                        "settings": {},
+                        "labels": []
+                      },
+                      {
+                        "id": "rh5BDZp6QDHvXFCkibm1pR",
+                        "slug": "web",
+                        "name": "",
+                        "workspaceId": "9aQ1Lj62S4bomZKLF4DPqW",
+                        "enabled": true,
+                        "writeKeys": [
+                          "dfL8upyPumumx23SjgwHjs"
+                        ],
+                        "metadata": {
+                          "id": "IqDTy1TpoU",
+                          "slug": "javascript",
+                          "name": "Javascript",
+                          "categories": [
+                            "Website"
+                          ],
+                          "description": "This is our most flexible and powerful tracking system, using analytics.js.  Track and analyze information about your visitors and customers, and every action that they take, in any of our 140 integrations, business intelligence tools, or directly with SQL tools.",
+                          "logos": {
+                            "default": "https://cdn.filepicker.io/api/file/aRgo4XJQZausZxD4gZQq",
+                            "alt": "https://cdn.filepicker.io/api/file/aRgo4XJQZausZxD4gZQq",
+                            "mark": "https://cdn.filepicker.io/api/file/kBpmEoSSaakidAvoFmzd"
+                          },
+                          "options": [],
+                          "isCloudEventSource": false
+                        },
+                        "settings": {},
+                        "labels": []
+                      }
+                    ],
+                    "pagination": {
+                      "current": "MA==",
+                      "totalEntries": 2
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Resource not found",
+            "content": {
+              "application/json": {
+                "example": {
+                  "errors": [
+                    {
+                      "type": "NotFound",
+                      "message": "Resource not found"
+                    }
+                  ]
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/RequestErrorEnvelope"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation failure",
+            "content": {
+              "application/json": {
+                "example": {
+                  "errors": [
+                    {
+                      "type": "ValidationFailure",
+                      "message": "Validation failure"
+                    }
+                  ]
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/RequestErrorEnvelope"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many requests",
+            "content": {
+              "application/json": {
+                "example": {
+                  "errors": [
+                    {
+                      "type": "RateLimited",
+                      "message": "Rate limit exceeded"
+                    }
+                  ]
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/RequestErrorEnvelope"
+                }
+              }
+            },
+            "headers": {
+              "Retry-After": {
+                "description": "Number of whole seconds to wait before retrying. Sent when the request was rejected because the authentication token is rate limited. Prefer this over your own backoff schedule when present.",
+                "schema": {
+                  "type": "string",
+                  "example": "60"
+                }
+              }
+            }
+          }
+        },
+        "x-domain-hierarchy": [
+          "Connections",
+          "Sources"
+        ],
+        "tags": [
+          "Sources"
+        ],
+        "x-codeSamples": [
+          {
+            "lang": "TypeScript",
+            "source": "import { configureApis, unwrap } from '@segment/public-api-sdk-typescript'\n\nconst api = configureApis('/* Insert your Public API token here */')\n\ntry {\n  const result = await unwrap(api.sources.listSources())\n  console.log(JSON.stringify(result))\n} catch (e) {\n  console.log('ERROR:', e)\n}\n"
+          },
+          {
+            "lang": "Java",
+            "source": "// Import classes:\nimport com.segment.publicapi.ApiClient;\nimport com.segment.publicapi.ApiException;\nimport com.segment.publicapi.Configuration;\nimport com.segment.publicapi.auth.*;\nimport com.segment.publicapi.models.*;\nimport com.segment.publicapi.api.SourcesApi;\n\npublic class Example {\n    public static void main(String[] args) {\n        ApiClient defaultClient = Configuration.getDefaultApiClient();\n        \n        // Configure HTTP bearer authorization: token\n        HttpBearerAuth token = (HttpBearerAuth) defaultClient.getAuthentication(\"token\");\n        token.setBearerToken(\"BEARER TOKEN\");\n\n        SourcesApi apiInstance = new SourcesApi(defaultClient);\n        PaginationInput pagination = new PaginationInput(); // PaginationInput | Defines the pagination parameters.  This parameter exists in alpha.\n        try {\n            ListSources200Response result = apiInstance.listSources(pagination);\n            System.out.println(result);\n        } catch (ApiException e) {\n            System.err.println(\"Exception when calling SourcesApi#listSources\");\n            System.err.println(\"Status code: \" + e.getCode());\n            System.err.println(\"Reason: \" + e.getResponseBody());\n            System.err.println(\"Response headers: \" + e.getResponseHeaders());\n            e.printStackTrace();\n        }\n    }\n}"
+          },
+          {
+            "lang": "Python",
+            "source": "import time\nimport os\nimport segment_public_api\nfrom segment_public_api.models.list_sources200_response import ListSources200Response\nfrom segment_public_api.models.pagination_input import PaginationInput\nfrom segment_public_api.rest import ApiException\nfrom pprint import pprint\n\n\n\n# Configure Bearer authorization: token\nconfiguration = segment_public_api.Configuration(\n    access_token = os.environ[\"BEARER_TOKEN\"]\n)\n# Enter a context with an instance of the API client\nwith segment_public_api.ApiClient(configuration) as api_client:\n    # Create an instance of the API class\n    api_instance = segment_public_api.SourcesApi(api_client)\n    pagination = segment_public_api.PaginationInput(count=10) # PaginationInput | Defines the pagination parameters.  This parameter exists in alpha. (optional)\n\n    try:\n        # List Sources\n        api_response = api_instance.list_sources(pagination=pagination)\n        print(\"The response of SourcesApi->list_sources:\\n\")\n        pprint(api_response)\n    except Exception as e:\n        print(\"Exception when calling SourcesApi->list_sources: %s\\n\" % e)"
+          },
+          {
+            "lang": "Go",
+            "source": "package main\n\nimport (\n    \"context\"\n    \"fmt\"\n    \"os\"\n    api \"github.com/segmentio/public-api-sdk-go\"\n)\n\nfunc main() {\n    pagination := *api.NewPaginationInput(10) // PaginationInput | Defines the pagination parameters.  This parameter exists in alpha. (optional)\n\n    configuration := api.NewConfiguration()\n    apiClient := api.NewAPIClient(configuration)\n    token := \"<BEARER_TOKEN>\"\n    ctx := context.WithValue(context.Background(), api.ContextAccessToken, token)\n    resp, r, err := apiClient.SourcesAPI.ListSources(ctx).Pagination(pagination).Execute()\n    if err != nil {\n        fmt.Fprintf(os.Stderr, \"Error when calling `SourcesAPI.ListSources``: %v\\n\", err)\n        fmt.Fprintf(os.Stderr, \"Full HTTP response: %v\\n\", r)\n        responseErrors := api.UnwrapFullErrors(err)\n        if responseErrors != nil {\n            for _, responseError := range responseErrors.Errors {\n                fmt.Fprintf(os.Stderr, \"Full error message: %v\\n\", *responseError.Message)\n            }\n        }\n    }\n    // response from `ListSources`: ListSources200Response\n    fmt.Fprintf(os.Stdout, \"Response from `SourcesAPI.ListSources`: %v\\n\", resp.GetData())\n}"
+          }
+        ]
+      }
+    },
+    "/destinations": {
+      "get": {
+        "summary": "List Destinations",
+        "parameters": [
+          {
+            "in": "query",
+            "required": false,
+            "name": "pagination",
+            "description": "Required pagination params for the request.\n\nThis parameter exists in v1.",
+            "schema": {
+              "$ref": "#/components/schemas/PaginationInput"
+            },
+            "example": "pagination.count=1"
+          }
+        ],
+        "deprecated": false,
+        "description": "Returns a list of Destinations.",
+        "operationId": "listDestinations",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/vnd.segment.v1+json": {
+                "schema": {
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/ListDestinationsV1Output"
+                    }
+                  }
+                },
+                "example": {
+                  "data": {
+                    "destinations": [
+                      {
+                        "id": "5GFhvtz8fha42Cm4B9E6L8",
+                        "enabled": true,
+                        "name": "",
+                        "settings": {
+                          "region": "us-west",
+                          "roleAddress": "arn::...",
+                          "secretId": "secrettt",
+                          "stream": "bla"
+                        },
+                        "metadata": {
+                          "id": "57da359580412f644ff33fb9",
+                          "name": "Amazon Kinesis",
+                          "description": "Amazon Kinesis Streams enables you to build custom applications that process or analyze streaming data for specialized needs. Amazon Kinesis Streams can continuously capture and store terabytes of data per hour from hundreds of thousands of sources such as website clickstreams, financial transactions, social media feeds, IT logs, and location-tracking events.",
+                          "slug": "amazon-kinesis",
+                          "logos": {
+                            "default": "https://cdn.filepicker.io/api/file/qr7D6jkLQvd1KAJlY8Zp",
+                            "mark": "https://cdn.filepicker.io/api/file/zLZbfcBeSZTfX4CsgBvA"
+                          },
+                          "options": [
+                            {
+                              "name": "region",
+                              "type": "string",
+                              "defaultValue": "us-west-2",
+                              "description": "The Kinesis Stream's AWS region key",
+                              "required": true,
+                              "label": "AWS Kinesis Stream Region"
+                            },
+                            {
+                              "name": "roleAddress",
+                              "type": "string",
+                              "defaultValue": "",
+                              "description": "The address of the AWS role that will be writing to Kinesis (ex: arn:aws:iam::874699288871:role/example-role)",
+                              "required": true,
+                              "label": "Role Address"
+                            },
+                            {
+                              "name": "secretId",
+                              "type": "string",
+                              "defaultValue": "#SEGMENT_WORKSPACE_ID",
+                              "description": "The External ID to your IAM role. This value is read-only. Reach out to support if you wish to change it. This value is also a secret and should be treated as a password.",
+                              "required": true,
+                              "label": "Secret ID (Read-Only)"
+                            },
+                            {
+                              "name": "stream",
+                              "type": "string",
+                              "defaultValue": "",
+                              "description": "The Kinesis Stream Name",
+                              "required": true,
+                              "label": "AWS Kinesis Stream Name"
+                            },
+                            {
+                              "name": "useMessageId",
+                              "type": "boolean",
+                              "defaultValue": false,
+                              "description": "You can enable this option if you want to use the Segment generated `messageId` for the **Partition Key**. If you have issues with too many `provisionedthroughputexceededexceptions` errors, this means that your Segment events are not being evenly distributed across your buckets as you do not have even user event distribution (*default partition key is `userId` or `anonymousId`*). This option should provide much more stable and even distribution.",
+                              "required": false,
+                              "label": "Use Segment Message ID"
+                            }
+                          ],
+                          "status": "PUBLIC",
+                          "categories": [
+                            "Analytics",
+                            "Raw Data"
+                          ],
+                          "website": "https://aws.amazon.com/kinesis/streams/",
+                          "components": [
+                            {
+                              "code": "https://github.com/segmentio/integrations/tree/master/integrations/amazon-kinesis",
+                              "type": "SERVER"
+                            }
+                          ],
+                          "previousNames": [
+                            "Amazon Kinesis"
+                          ],
+                          "supportedMethods": {
+                            "track": true,
+                            "pageview": true,
+                            "identify": true,
+                            "group": true,
+                            "alias": true
+                          },
+                          "supportedPlatforms": {
+                            "browser": true,
+                            "mobile": true,
+                            "server": true,
+                            "warehouse": false
+                          },
+                          "supportedFeatures": {
+                            "cloudModeInstances": "0",
+                            "deviceModeInstances": "0",
+                            "replay": true,
+                            "browserUnbundling": false,
+                            "browserUnbundlingPublic": true
+                          },
+                          "actions": [],
+                          "presets": [],
+                          "contacts": [],
+                          "partnerOwned": false
+                        },
+                        "sourceId": "rh5BDZp6QDHvXFCkibm1pR"
+                      }
+                    ],
+                    "pagination": {
+                      "current": "MA==",
+                      "next": "MQ==",
+                      "totalEntries": 2
+                    }
+                  }
+                }
+              },
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/ListDestinationsV1Output"
+                    }
+                  }
+                },
+                "example": {
+                  "data": {
+                    "destinations": [
+                      {
+                        "id": "5GFhvtz8fha42Cm4B9E6L8",
+                        "enabled": true,
+                        "name": "",
+                        "settings": {
+                          "region": "us-west",
+                          "roleAddress": "arn::...",
+                          "secretId": "secrettt",
+                          "stream": "bla"
+                        },
+                        "metadata": {
+                          "id": "57da359580412f644ff33fb9",
+                          "name": "Amazon Kinesis",
+                          "description": "Amazon Kinesis Streams enables you to build custom applications that process or analyze streaming data for specialized needs. Amazon Kinesis Streams can continuously capture and store terabytes of data per hour from hundreds of thousands of sources such as website clickstreams, financial transactions, social media feeds, IT logs, and location-tracking events.",
+                          "slug": "amazon-kinesis",
+                          "logos": {
+                            "default": "https://cdn.filepicker.io/api/file/qr7D6jkLQvd1KAJlY8Zp",
+                            "mark": "https://cdn.filepicker.io/api/file/zLZbfcBeSZTfX4CsgBvA"
+                          },
+                          "options": [
+                            {
+                              "name": "region",
+                              "type": "string",
+                              "defaultValue": "us-west-2",
+                              "description": "The Kinesis Stream's AWS region key",
+                              "required": true,
+                              "label": "AWS Kinesis Stream Region"
+                            },
+                            {
+                              "name": "roleAddress",
+                              "type": "string",
+                              "defaultValue": "",
+                              "description": "The address of the AWS role that will be writing to Kinesis (ex: arn:aws:iam::874699288871:role/example-role)",
+                              "required": true,
+                              "label": "Role Address"
+                            },
+                            {
+                              "name": "secretId",
+                              "type": "string",
+                              "defaultValue": "#SEGMENT_WORKSPACE_ID",
+                              "description": "The External ID to your IAM role. This value is read-only. Reach out to support if you wish to change it. This value is also a secret and should be treated as a password.",
+                              "required": true,
+                              "label": "Secret ID (Read-Only)"
+                            },
+                            {
+                              "name": "stream",
+                              "type": "string",
+                              "defaultValue": "",
+                              "description": "The Kinesis Stream Name",
+                              "required": true,
+                              "label": "AWS Kinesis Stream Name"
+                            },
+                            {
+                              "name": "useMessageId",
+                              "type": "boolean",
+                              "defaultValue": false,
+                              "description": "You can enable this option if you want to use the Segment generated `messageId` for the **Partition Key**. If you have issues with too many `provisionedthroughputexceededexceptions` errors, this means that your Segment events are not being evenly distributed across your buckets as you do not have even user event distribution (*default partition key is `userId` or `anonymousId`*). This option should provide much more stable and even distribution.",
+                              "required": false,
+                              "label": "Use Segment Message ID"
+                            }
+                          ],
+                          "status": "PUBLIC",
+                          "categories": [
+                            "Analytics",
+                            "Raw Data"
+                          ],
+                          "website": "https://aws.amazon.com/kinesis/streams/",
+                          "components": [
+                            {
+                              "code": "https://github.com/segmentio/integrations/tree/master/integrations/amazon-kinesis",
+                              "type": "SERVER"
+                            }
+                          ],
+                          "previousNames": [
+                            "Amazon Kinesis"
+                          ],
+                          "supportedMethods": {
+                            "track": true,
+                            "pageview": true,
+                            "identify": true,
+                            "group": true,
+                            "alias": true
+                          },
+                          "supportedPlatforms": {
+                            "browser": true,
+                            "mobile": true,
+                            "server": true,
+                            "warehouse": false
+                          },
+                          "supportedFeatures": {
+                            "cloudModeInstances": "0",
+                            "deviceModeInstances": "0",
+                            "replay": true,
+                            "browserUnbundling": false,
+                            "browserUnbundlingPublic": true
+                          },
+                          "actions": [],
+                          "presets": [],
+                          "contacts": [],
+                          "partnerOwned": false
+                        },
+                        "sourceId": "rh5BDZp6QDHvXFCkibm1pR"
+                      }
+                    ],
+                    "pagination": {
+                      "current": "MA==",
+                      "next": "MQ==",
+                      "totalEntries": 2
+                    }
+                  }
+                }
+              },
+              "application/vnd.segment.v1beta+json": {
+                "schema": {
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/ListDestinationsV1Output"
+                    }
+                  }
+                },
+                "example": {
+                  "data": {
+                    "destinations": [
+                      {
+                        "id": "5GFhvtz8fha42Cm4B9E6L8",
+                        "enabled": true,
+                        "name": "",
+                        "settings": {
+                          "region": "us-west",
+                          "roleAddress": "arn::...",
+                          "secretId": "secrettt",
+                          "stream": "bla"
+                        },
+                        "metadata": {
+                          "id": "57da359580412f644ff33fb9",
+                          "name": "Amazon Kinesis",
+                          "description": "Amazon Kinesis Streams enables you to build custom applications that process or analyze streaming data for specialized needs. Amazon Kinesis Streams can continuously capture and store terabytes of data per hour from hundreds of thousands of sources such as website clickstreams, financial transactions, social media feeds, IT logs, and location-tracking events.",
+                          "slug": "amazon-kinesis",
+                          "logos": {
+                            "default": "https://cdn.filepicker.io/api/file/qr7D6jkLQvd1KAJlY8Zp",
+                            "mark": "https://cdn.filepicker.io/api/file/zLZbfcBeSZTfX4CsgBvA"
+                          },
+                          "options": [
+                            {
+                              "name": "region",
+                              "type": "string",
+                              "defaultValue": "us-west-2",
+                              "description": "The Kinesis Stream's AWS region key",
+                              "required": true,
+                              "label": "AWS Kinesis Stream Region"
+                            },
+                            {
+                              "name": "roleAddress",
+                              "type": "string",
+                              "defaultValue": "",
+                              "description": "The address of the AWS role that will be writing to Kinesis (ex: arn:aws:iam::874699288871:role/example-role)",
+                              "required": true,
+                              "label": "Role Address"
+                            },
+                            {
+                              "name": "secretId",
+                              "type": "string",
+                              "defaultValue": "#SEGMENT_WORKSPACE_ID",
+                              "description": "The External ID to your IAM role. This value is read-only. Reach out to support if you wish to change it. This value is also a secret and should be treated as a password.",
+                              "required": true,
+                              "label": "Secret ID (Read-Only)"
+                            },
+                            {
+                              "name": "stream",
+                              "type": "string",
+                              "defaultValue": "",
+                              "description": "The Kinesis Stream Name",
+                              "required": true,
+                              "label": "AWS Kinesis Stream Name"
+                            },
+                            {
+                              "name": "useMessageId",
+                              "type": "boolean",
+                              "defaultValue": false,
+                              "description": "You can enable this option if you want to use the Segment generated `messageId` for the **Partition Key**. If you have issues with too many `provisionedthroughputexceededexceptions` errors, this means that your Segment events are not being evenly distributed across your buckets as you do not have even user event distribution (*default partition key is `userId` or `anonymousId`*). This option should provide much more stable and even distribution.",
+                              "required": false,
+                              "label": "Use Segment Message ID"
+                            }
+                          ],
+                          "status": "PUBLIC",
+                          "categories": [
+                            "Analytics",
+                            "Raw Data"
+                          ],
+                          "website": "https://aws.amazon.com/kinesis/streams/",
+                          "components": [
+                            {
+                              "code": "https://github.com/segmentio/integrations/tree/master/integrations/amazon-kinesis",
+                              "type": "SERVER"
+                            }
+                          ],
+                          "previousNames": [
+                            "Amazon Kinesis"
+                          ],
+                          "supportedMethods": {
+                            "track": true,
+                            "pageview": true,
+                            "identify": true,
+                            "group": true,
+                            "alias": true
+                          },
+                          "supportedPlatforms": {
+                            "browser": true,
+                            "mobile": true,
+                            "server": true,
+                            "warehouse": false
+                          },
+                          "supportedFeatures": {
+                            "cloudModeInstances": "0",
+                            "deviceModeInstances": "0",
+                            "replay": true,
+                            "browserUnbundling": false,
+                            "browserUnbundlingPublic": true
+                          },
+                          "actions": [],
+                          "presets": [],
+                          "contacts": [],
+                          "partnerOwned": false
+                        },
+                        "sourceId": "rh5BDZp6QDHvXFCkibm1pR"
+                      }
+                    ],
+                    "pagination": {
+                      "current": "MA==",
+                      "next": "MQ==",
+                      "totalEntries": 2
+                    }
+                  }
+                }
+              },
+              "application/vnd.segment.v1alpha+json": {
+                "schema": {
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/ListDestinationsV1Output"
+                    }
+                  }
+                },
+                "example": {
+                  "data": {
+                    "destinations": [
+                      {
+                        "id": "5GFhvtz8fha42Cm4B9E6L8",
+                        "enabled": true,
+                        "name": "",
+                        "settings": {
+                          "region": "us-west",
+                          "roleAddress": "arn::...",
+                          "secretId": "secrettt",
+                          "stream": "bla"
+                        },
+                        "metadata": {
+                          "id": "57da359580412f644ff33fb9",
+                          "name": "Amazon Kinesis",
+                          "description": "Amazon Kinesis Streams enables you to build custom applications that process or analyze streaming data for specialized needs. Amazon Kinesis Streams can continuously capture and store terabytes of data per hour from hundreds of thousands of sources such as website clickstreams, financial transactions, social media feeds, IT logs, and location-tracking events.",
+                          "slug": "amazon-kinesis",
+                          "logos": {
+                            "default": "https://cdn.filepicker.io/api/file/qr7D6jkLQvd1KAJlY8Zp",
+                            "mark": "https://cdn.filepicker.io/api/file/zLZbfcBeSZTfX4CsgBvA"
+                          },
+                          "options": [
+                            {
+                              "name": "region",
+                              "type": "string",
+                              "defaultValue": "us-west-2",
+                              "description": "The Kinesis Stream's AWS region key",
+                              "required": true,
+                              "label": "AWS Kinesis Stream Region"
+                            },
+                            {
+                              "name": "roleAddress",
+                              "type": "string",
+                              "defaultValue": "",
+                              "description": "The address of the AWS role that will be writing to Kinesis (ex: arn:aws:iam::874699288871:role/example-role)",
+                              "required": true,
+                              "label": "Role Address"
+                            },
+                            {
+                              "name": "secretId",
+                              "type": "string",
+                              "defaultValue": "#SEGMENT_WORKSPACE_ID",
+                              "description": "The External ID to your IAM role. This value is read-only. Reach out to support if you wish to change it. This value is also a secret and should be treated as a password.",
+                              "required": true,
+                              "label": "Secret ID (Read-Only)"
+                            },
+                            {
+                              "name": "stream",
+                              "type": "string",
+                              "defaultValue": "",
+                              "description": "The Kinesis Stream Name",
+                              "required": true,
+                              "label": "AWS Kinesis Stream Name"
+                            },
+                            {
+                              "name": "useMessageId",
+                              "type": "boolean",
+                              "defaultValue": false,
+                              "description": "You can enable this option if you want to use the Segment generated `messageId` for the **Partition Key**. If you have issues with too many `provisionedthroughputexceededexceptions` errors, this means that your Segment events are not being evenly distributed across your buckets as you do not have even user event distribution (*default partition key is `userId` or `anonymousId`*). This option should provide much more stable and even distribution.",
+                              "required": false,
+                              "label": "Use Segment Message ID"
+                            }
+                          ],
+                          "status": "PUBLIC",
+                          "categories": [
+                            "Analytics",
+                            "Raw Data"
+                          ],
+                          "website": "https://aws.amazon.com/kinesis/streams/",
+                          "components": [
+                            {
+                              "code": "https://github.com/segmentio/integrations/tree/master/integrations/amazon-kinesis",
+                              "type": "SERVER"
+                            }
+                          ],
+                          "previousNames": [
+                            "Amazon Kinesis"
+                          ],
+                          "supportedMethods": {
+                            "track": true,
+                            "pageview": true,
+                            "identify": true,
+                            "group": true,
+                            "alias": true
+                          },
+                          "supportedPlatforms": {
+                            "browser": true,
+                            "mobile": true,
+                            "server": true,
+                            "warehouse": false
+                          },
+                          "supportedFeatures": {
+                            "cloudModeInstances": "0",
+                            "deviceModeInstances": "0",
+                            "replay": true,
+                            "browserUnbundling": false,
+                            "browserUnbundlingPublic": true
+                          },
+                          "actions": [],
+                          "presets": [],
+                          "contacts": [],
+                          "partnerOwned": false
+                        },
+                        "sourceId": "rh5BDZp6QDHvXFCkibm1pR"
+                      }
+                    ],
+                    "pagination": {
+                      "current": "MA==",
+                      "next": "MQ==",
+                      "totalEntries": 2
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Resource not found",
+            "content": {
+              "application/json": {
+                "example": {
+                  "errors": [
+                    {
+                      "type": "NotFound",
+                      "message": "Resource not found"
+                    }
+                  ]
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/RequestErrorEnvelope"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation failure",
+            "content": {
+              "application/json": {
+                "example": {
+                  "errors": [
+                    {
+                      "type": "ValidationFailure",
+                      "message": "Validation failure"
+                    }
+                  ]
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/RequestErrorEnvelope"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many requests",
+            "content": {
+              "application/json": {
+                "example": {
+                  "errors": [
+                    {
+                      "type": "RateLimited",
+                      "message": "Rate limit exceeded"
+                    }
+                  ]
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/RequestErrorEnvelope"
+                }
+              }
+            },
+            "headers": {
+              "Retry-After": {
+                "description": "Number of whole seconds to wait before retrying. Sent when the request was rejected because the authentication token is rate limited. Prefer this over your own backoff schedule when present.",
+                "schema": {
+                  "type": "string",
+                  "example": "60"
+                }
+              }
+            }
+          }
+        },
+        "x-domain-hierarchy": [
+          "Connections",
+          "Destinations"
+        ],
+        "tags": [
+          "Destinations"
+        ],
+        "x-codeSamples": [
+          {
+            "lang": "TypeScript",
+            "source": "import { configureApis, unwrap } from '@segment/public-api-sdk-typescript'\n\nconst api = configureApis('/* Insert your Public API token here */')\n\ntry {\n  const result = await unwrap(api.destinations.listDestinations())\n  console.log(JSON.stringify(result))\n} catch (e) {\n  console.log('ERROR:', e)\n}\n"
+          },
+          {
+            "lang": "Java",
+            "source": "// Import classes:\nimport com.segment.publicapi.ApiClient;\nimport com.segment.publicapi.ApiException;\nimport com.segment.publicapi.Configuration;\nimport com.segment.publicapi.auth.*;\nimport com.segment.publicapi.models.*;\nimport com.segment.publicapi.api.DestinationsApi;\n\npublic class Example {\n    public static void main(String[] args) {\n        ApiClient defaultClient = Configuration.getDefaultApiClient();\n        \n        // Configure HTTP bearer authorization: token\n        HttpBearerAuth token = (HttpBearerAuth) defaultClient.getAuthentication(\"token\");\n        token.setBearerToken(\"BEARER TOKEN\");\n\n        DestinationsApi apiInstance = new DestinationsApi(defaultClient);\n        PaginationInput pagination = new PaginationInput(); // PaginationInput | Required pagination params for the request.  This parameter exists in v1.\n        try {\n            ListDestinations200Response result = apiInstance.listDestinations(pagination);\n            System.out.println(result);\n        } catch (ApiException e) {\n            System.err.println(\"Exception when calling DestinationsApi#listDestinations\");\n            System.err.println(\"Status code: \" + e.getCode());\n            System.err.println(\"Reason: \" + e.getResponseBody());\n            System.err.println(\"Response headers: \" + e.getResponseHeaders());\n            e.printStackTrace();\n        }\n    }\n}"
+          },
+          {
+            "lang": "Python",
+            "source": "import time\nimport os\nimport segment_public_api\nfrom segment_public_api.models.list_destinations200_response import ListDestinations200Response\nfrom segment_public_api.models.pagination_input import PaginationInput\nfrom segment_public_api.rest import ApiException\nfrom pprint import pprint\n\n\n\n# Configure Bearer authorization: token\nconfiguration = segment_public_api.Configuration(\n    access_token = os.environ[\"BEARER_TOKEN\"]\n)\n# Enter a context with an instance of the API client\nwith segment_public_api.ApiClient(configuration) as api_client:\n    # Create an instance of the API class\n    api_instance = segment_public_api.DestinationsApi(api_client)\n    pagination = segment_public_api.PaginationInput(count=10) # PaginationInput | Required pagination params for the request.  This parameter exists in v1. (optional)\n\n    try:\n        # List Destinations\n        api_response = api_instance.list_destinations(pagination=pagination)\n        print(\"The response of DestinationsApi->list_destinations:\\n\")\n        pprint(api_response)\n    except Exception as e:\n        print(\"Exception when calling DestinationsApi->list_destinations: %s\\n\" % e)"
+          },
+          {
+            "lang": "Go",
+            "source": "package main\n\nimport (\n    \"context\"\n    \"fmt\"\n    \"os\"\n    api \"github.com/segmentio/public-api-sdk-go\"\n)\n\nfunc main() {\n    pagination := *api.NewPaginationInput(10) // PaginationInput | Required pagination params for the request.  This parameter exists in v1. (optional)\n\n    configuration := api.NewConfiguration()\n    apiClient := api.NewAPIClient(configuration)\n    token := \"<BEARER_TOKEN>\"\n    ctx := context.WithValue(context.Background(), api.ContextAccessToken, token)\n    resp, r, err := apiClient.DestinationsAPI.ListDestinations(ctx).Pagination(pagination).Execute()\n    if err != nil {\n        fmt.Fprintf(os.Stderr, \"Error when calling `DestinationsAPI.ListDestinations``: %v\\n\", err)\n        fmt.Fprintf(os.Stderr, \"Full HTTP response: %v\\n\", r)\n        responseErrors := api.UnwrapFullErrors(err)\n        if responseErrors != nil {\n            for _, responseError := range responseErrors.Errors {\n                fmt.Fprintf(os.Stderr, \"Full error message: %v\\n\", *responseError.Message)\n            }\n        }\n    }\n    // response from `ListDestinations`: ListDestinations200Response\n    fmt.Fprintf(os.Stdout, \"Response from `DestinationsAPI.ListDestinations`: %v\\n\", resp.GetData())\n}"
+          }
+        ]
+      }
+    },
+    "/warehouses": {
+      "get": {
+        "summary": "List Warehouses",
+        "parameters": [
+          {
+            "in": "query",
+            "required": false,
+            "name": "pagination",
+            "description": "Defines the pagination parameters.\n\nThis parameter exists in v2.",
+            "schema": {
+              "$ref": "#/components/schemas/PaginationInput"
+            },
+            "example": "pagination.count=3"
+          }
+        ],
+        "deprecated": false,
+        "description": "Returns a list of Warehouses.",
+        "operationId": "listWarehouses",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/vnd.segment.v1+json": {
+                "schema": {
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/ListWarehousesV1Output"
+                    }
+                  }
+                },
+                "example": {
+                  "data": {
+                    "warehouses": [
+                      {
+                        "id": "kjU72LCJexvrqL7G4TMHHN",
+                        "workspaceId": "9aQ1Lj62S4bomZKLF4DPqW",
+                        "enabled": true,
+                        "metadata": {
+                          "id": "55d3d3aea3c",
+                          "slug": "postgres",
+                          "name": "Postgres",
+                          "description": "Open source data warehouse",
+                          "logos": {
+                            "default": "https://d3hotuclm6if1r.cloudfront.net/logos/postgres-default.svg",
+                            "mark": "",
+                            "alt": ""
+                          },
+                          "options": [
+                            {
+                              "name": "port",
+                              "required": true,
+                              "type": "string"
+                            },
+                            {
+                              "name": "database",
+                              "required": true,
+                              "type": "string"
+                            },
+                            {
+                              "name": "hostname",
+                              "required": true,
+                              "type": "string"
+                            },
+                            {
+                              "name": "password",
+                              "required": true,
+                              "type": "string"
+                            },
+                            {
+                              "name": "username",
+                              "required": true,
+                              "type": "string"
+                            },
+                            {
+                              "name": "ciphertext",
+                              "required": true,
+                              "type": "string"
+                            }
+                          ]
+                        },
+                        "settings": {}
+                      },
+                      {
+                        "id": "v1e6FCE8P9EvQmCLWpKtJ3",
+                        "workspaceId": "9aQ1Lj62S4bomZKLF4DPqW",
+                        "enabled": true,
+                        "metadata": {
+                          "id": "aea3c55dsz",
+                          "slug": "redshift",
+                          "name": "Redshift",
+                          "description": "Powered by Amazon Web Services",
+                          "logos": {
+                            "default": "https://d3hotuclm6if1r.cloudfront.net/logos/redshift-default.svg",
+                            "mark": "",
+                            "alt": ""
+                          },
+                          "options": [
+                            {
+                              "name": "port",
+                              "required": true,
+                              "type": "string"
+                            },
+                            {
+                              "name": "database",
+                              "required": true,
+                              "type": "string"
+                            },
+                            {
+                              "name": "hostname",
+                              "required": true,
+                              "type": "string"
+                            },
+                            {
+                              "name": "password",
+                              "required": true,
+                              "type": "string"
+                            },
+                            {
+                              "name": "username",
+                              "required": true,
+                              "type": "string"
+                            },
+                            {
+                              "name": "ciphertext",
+                              "required": true,
+                              "type": "string"
+                            }
+                          ]
+                        },
+                        "settings": {}
+                      }
+                    ],
+                    "pagination": {
+                      "current": "MA==",
+                      "totalEntries": 2
+                    }
+                  }
+                }
+              },
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/ListWarehousesV1Output"
+                    }
+                  }
+                },
+                "example": {
+                  "data": {
+                    "warehouses": [
+                      {
+                        "id": "kjU72LCJexvrqL7G4TMHHN",
+                        "workspaceId": "9aQ1Lj62S4bomZKLF4DPqW",
+                        "enabled": true,
+                        "metadata": {
+                          "id": "55d3d3aea3c",
+                          "slug": "postgres",
+                          "name": "Postgres",
+                          "description": "Open source data warehouse",
+                          "logos": {
+                            "default": "https://d3hotuclm6if1r.cloudfront.net/logos/postgres-default.svg",
+                            "mark": "",
+                            "alt": ""
+                          },
+                          "options": [
+                            {
+                              "name": "port",
+                              "required": true,
+                              "type": "string"
+                            },
+                            {
+                              "name": "database",
+                              "required": true,
+                              "type": "string"
+                            },
+                            {
+                              "name": "hostname",
+                              "required": true,
+                              "type": "string"
+                            },
+                            {
+                              "name": "password",
+                              "required": true,
+                              "type": "string"
+                            },
+                            {
+                              "name": "username",
+                              "required": true,
+                              "type": "string"
+                            },
+                            {
+                              "name": "ciphertext",
+                              "required": true,
+                              "type": "string"
+                            }
+                          ]
+                        },
+                        "settings": {}
+                      },
+                      {
+                        "id": "v1e6FCE8P9EvQmCLWpKtJ3",
+                        "workspaceId": "9aQ1Lj62S4bomZKLF4DPqW",
+                        "enabled": true,
+                        "metadata": {
+                          "id": "aea3c55dsz",
+                          "slug": "redshift",
+                          "name": "Redshift",
+                          "description": "Powered by Amazon Web Services",
+                          "logos": {
+                            "default": "https://d3hotuclm6if1r.cloudfront.net/logos/redshift-default.svg",
+                            "mark": "",
+                            "alt": ""
+                          },
+                          "options": [
+                            {
+                              "name": "port",
+                              "required": true,
+                              "type": "string"
+                            },
+                            {
+                              "name": "database",
+                              "required": true,
+                              "type": "string"
+                            },
+                            {
+                              "name": "hostname",
+                              "required": true,
+                              "type": "string"
+                            },
+                            {
+                              "name": "password",
+                              "required": true,
+                              "type": "string"
+                            },
+                            {
+                              "name": "username",
+                              "required": true,
+                              "type": "string"
+                            },
+                            {
+                              "name": "ciphertext",
+                              "required": true,
+                              "type": "string"
+                            }
+                          ]
+                        },
+                        "settings": {}
+                      }
+                    ],
+                    "pagination": {
+                      "current": "MA==",
+                      "totalEntries": 2
+                    }
+                  }
+                }
+              },
+              "application/vnd.segment.v1beta+json": {
+                "schema": {
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/ListWarehousesV1Output"
+                    }
+                  }
+                },
+                "example": {
+                  "data": {
+                    "warehouses": [
+                      {
+                        "id": "kjU72LCJexvrqL7G4TMHHN",
+                        "workspaceId": "9aQ1Lj62S4bomZKLF4DPqW",
+                        "enabled": true,
+                        "metadata": {
+                          "id": "55d3d3aea3c",
+                          "slug": "postgres",
+                          "name": "Postgres",
+                          "description": "Open source data warehouse",
+                          "logos": {
+                            "default": "https://d3hotuclm6if1r.cloudfront.net/logos/postgres-default.svg",
+                            "mark": "",
+                            "alt": ""
+                          },
+                          "options": [
+                            {
+                              "name": "port",
+                              "required": true,
+                              "type": "string"
+                            },
+                            {
+                              "name": "database",
+                              "required": true,
+                              "type": "string"
+                            },
+                            {
+                              "name": "hostname",
+                              "required": true,
+                              "type": "string"
+                            },
+                            {
+                              "name": "password",
+                              "required": true,
+                              "type": "string"
+                            },
+                            {
+                              "name": "username",
+                              "required": true,
+                              "type": "string"
+                            },
+                            {
+                              "name": "ciphertext",
+                              "required": true,
+                              "type": "string"
+                            }
+                          ]
+                        },
+                        "settings": {}
+                      },
+                      {
+                        "id": "v1e6FCE8P9EvQmCLWpKtJ3",
+                        "workspaceId": "9aQ1Lj62S4bomZKLF4DPqW",
+                        "enabled": true,
+                        "metadata": {
+                          "id": "aea3c55dsz",
+                          "slug": "redshift",
+                          "name": "Redshift",
+                          "description": "Powered by Amazon Web Services",
+                          "logos": {
+                            "default": "https://d3hotuclm6if1r.cloudfront.net/logos/redshift-default.svg",
+                            "mark": "",
+                            "alt": ""
+                          },
+                          "options": [
+                            {
+                              "name": "port",
+                              "required": true,
+                              "type": "string"
+                            },
+                            {
+                              "name": "database",
+                              "required": true,
+                              "type": "string"
+                            },
+                            {
+                              "name": "hostname",
+                              "required": true,
+                              "type": "string"
+                            },
+                            {
+                              "name": "password",
+                              "required": true,
+                              "type": "string"
+                            },
+                            {
+                              "name": "username",
+                              "required": true,
+                              "type": "string"
+                            },
+                            {
+                              "name": "ciphertext",
+                              "required": true,
+                              "type": "string"
+                            }
+                          ]
+                        },
+                        "settings": {}
+                      }
+                    ],
+                    "pagination": {
+                      "current": "MA==",
+                      "totalEntries": 2
+                    }
+                  }
+                }
+              },
+              "application/vnd.segment.v1alpha+json": {
+                "schema": {
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/ListWarehousesV1Output"
+                    }
+                  }
+                },
+                "example": {
+                  "data": {
+                    "warehouses": [
+                      {
+                        "id": "kjU72LCJexvrqL7G4TMHHN",
+                        "workspaceId": "9aQ1Lj62S4bomZKLF4DPqW",
+                        "enabled": true,
+                        "metadata": {
+                          "id": "55d3d3aea3c",
+                          "slug": "postgres",
+                          "name": "Postgres",
+                          "description": "Open source data warehouse",
+                          "logos": {
+                            "default": "https://d3hotuclm6if1r.cloudfront.net/logos/postgres-default.svg",
+                            "mark": "",
+                            "alt": ""
+                          },
+                          "options": [
+                            {
+                              "name": "port",
+                              "required": true,
+                              "type": "string"
+                            },
+                            {
+                              "name": "database",
+                              "required": true,
+                              "type": "string"
+                            },
+                            {
+                              "name": "hostname",
+                              "required": true,
+                              "type": "string"
+                            },
+                            {
+                              "name": "password",
+                              "required": true,
+                              "type": "string"
+                            },
+                            {
+                              "name": "username",
+                              "required": true,
+                              "type": "string"
+                            },
+                            {
+                              "name": "ciphertext",
+                              "required": true,
+                              "type": "string"
+                            }
+                          ]
+                        },
+                        "settings": {}
+                      },
+                      {
+                        "id": "v1e6FCE8P9EvQmCLWpKtJ3",
+                        "workspaceId": "9aQ1Lj62S4bomZKLF4DPqW",
+                        "enabled": true,
+                        "metadata": {
+                          "id": "aea3c55dsz",
+                          "slug": "redshift",
+                          "name": "Redshift",
+                          "description": "Powered by Amazon Web Services",
+                          "logos": {
+                            "default": "https://d3hotuclm6if1r.cloudfront.net/logos/redshift-default.svg",
+                            "mark": "",
+                            "alt": ""
+                          },
+                          "options": [
+                            {
+                              "name": "port",
+                              "required": true,
+                              "type": "string"
+                            },
+                            {
+                              "name": "database",
+                              "required": true,
+                              "type": "string"
+                            },
+                            {
+                              "name": "hostname",
+                              "required": true,
+                              "type": "string"
+                            },
+                            {
+                              "name": "password",
+                              "required": true,
+                              "type": "string"
+                            },
+                            {
+                              "name": "username",
+                              "required": true,
+                              "type": "string"
+                            },
+                            {
+                              "name": "ciphertext",
+                              "required": true,
+                              "type": "string"
+                            }
+                          ]
+                        },
+                        "settings": {}
+                      }
+                    ],
+                    "pagination": {
+                      "current": "MA==",
+                      "totalEntries": 2
+                    }
+                  }
+                }
+              },
+              "application/vnd.segment.v2+json": {
+                "schema": {
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/ListWarehousesV2Output"
+                    }
+                  }
+                },
+                "example": {
+                  "data": {
+                    "warehouses": [
+                      {
+                        "id": "kjU72LCJexvrqL7G4TMHHN",
+                        "workspaceId": "9aQ1Lj62S4bomZKLF4DPqW",
+                        "name": "Analytics Warehouse",
+                        "enabled": true,
+                        "credentialId": "crd_2geY9JXJypYTuhwysuRTgm",
+                        "settings": {
+                          "hostname": "address.us-west-2.redshift.amazonaws.com",
+                          "port": "5439",
+                          "database": "db",
+                          "username": "user",
+                          "password": "<redacted>"
+                        },
+                        "createdAt": "2006-01-02T15:04:05.000Z",
+                        "updatedAt": "2006-01-02T15:04:05.000Z"
+                      }
+                    ],
+                    "pagination": {
+                      "current": "MA==",
+                      "totalEntries": 1
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Resource not found",
+            "content": {
+              "application/json": {
+                "example": {
+                  "errors": [
+                    {
+                      "type": "NotFound",
+                      "message": "Resource not found"
+                    }
+                  ]
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/RequestErrorEnvelope"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation failure",
+            "content": {
+              "application/json": {
+                "example": {
+                  "errors": [
+                    {
+                      "type": "ValidationFailure",
+                      "message": "Validation failure"
+                    }
+                  ]
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/RequestErrorEnvelope"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many requests",
+            "content": {
+              "application/json": {
+                "example": {
+                  "errors": [
+                    {
+                      "type": "RateLimited",
+                      "message": "Rate limit exceeded"
+                    }
+                  ]
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/RequestErrorEnvelope"
+                }
+              }
+            },
+            "headers": {
+              "Retry-After": {
+                "description": "Number of whole seconds to wait before retrying. Sent when the request was rejected because the authentication token is rate limited. Prefer this over your own backoff schedule when present.",
+                "schema": {
+                  "type": "string",
+                  "example": "60"
+                }
+              }
+            }
+          }
+        },
+        "x-domain-hierarchy": [
+          "Connections",
+          "Warehouses"
+        ],
+        "tags": [
+          "Warehouses"
+        ],
+        "x-codeSamples": [
+          {
+            "lang": "TypeScript",
+            "source": "import { configureApis, unwrap } from '@segment/public-api-sdk-typescript'\n\nconst api = configureApis('/* Insert your Public API token here */')\n\ntry {\n  const result = await unwrap(api.warehouses.listWarehouses())\n  console.log(JSON.stringify(result))\n} catch (e) {\n  console.log('ERROR:', e)\n}\n"
+          },
+          {
+            "lang": "Java",
+            "source": "// Import classes:\nimport com.segment.publicapi.ApiClient;\nimport com.segment.publicapi.ApiException;\nimport com.segment.publicapi.Configuration;\nimport com.segment.publicapi.auth.*;\nimport com.segment.publicapi.models.*;\nimport com.segment.publicapi.api.WarehousesApi;\n\npublic class Example {\n    public static void main(String[] args) {\n        ApiClient defaultClient = Configuration.getDefaultApiClient();\n        \n        // Configure HTTP bearer authorization: token\n        HttpBearerAuth token = (HttpBearerAuth) defaultClient.getAuthentication(\"token\");\n        token.setBearerToken(\"BEARER TOKEN\");\n\n        WarehousesApi apiInstance = new WarehousesApi(defaultClient);\n        PaginationInput pagination = new PaginationInput(); // PaginationInput | Defines the pagination parameters.  This parameter exists in v2.\n        try {\n            ListWarehouses200Response result = apiInstance.listWarehouses(pagination);\n            System.out.println(result);\n        } catch (ApiException e) {\n            System.err.println(\"Exception when calling WarehousesApi#listWarehouses\");\n            System.err.println(\"Status code: \" + e.getCode());\n            System.err.println(\"Reason: \" + e.getResponseBody());\n            System.err.println(\"Response headers: \" + e.getResponseHeaders());\n            e.printStackTrace();\n        }\n    }\n}"
+          },
+          {
+            "lang": "Python",
+            "source": "import time\nimport os\nimport segment_public_api\nfrom segment_public_api.models.list_warehouses200_response import ListWarehouses200Response\nfrom segment_public_api.models.pagination_input import PaginationInput\nfrom segment_public_api.rest import ApiException\nfrom pprint import pprint\n\n\n\n# Configure Bearer authorization: token\nconfiguration = segment_public_api.Configuration(\n    access_token = os.environ[\"BEARER_TOKEN\"]\n)\n# Enter a context with an instance of the API client\nwith segment_public_api.ApiClient(configuration) as api_client:\n    # Create an instance of the API class\n    api_instance = segment_public_api.WarehousesApi(api_client)\n    pagination = segment_public_api.PaginationInput(count=10) # PaginationInput | Defines the pagination parameters.  This parameter exists in v2. (optional)\n\n    try:\n        # List Warehouses\n        api_response = api_instance.list_warehouses(pagination=pagination)\n        print(\"The response of WarehousesApi->list_warehouses:\\n\")\n        pprint(api_response)\n    except Exception as e:\n        print(\"Exception when calling WarehousesApi->list_warehouses: %s\\n\" % e)"
+          },
+          {
+            "lang": "Go",
+            "source": "package main\n\nimport (\n    \"context\"\n    \"fmt\"\n    \"os\"\n    api \"github.com/segmentio/public-api-sdk-go\"\n)\n\nfunc main() {\n    pagination := *api.NewPaginationInput(10) // PaginationInput | Defines the pagination parameters.  This parameter exists in v2. (optional)\n\n    configuration := api.NewConfiguration()\n    apiClient := api.NewAPIClient(configuration)\n    token := \"<BEARER_TOKEN>\"\n    ctx := context.WithValue(context.Background(), api.ContextAccessToken, token)\n    resp, r, err := apiClient.WarehousesAPI.ListWarehouses(ctx).Pagination(pagination).Execute()\n    if err != nil {\n        fmt.Fprintf(os.Stderr, \"Error when calling `WarehousesAPI.ListWarehouses``: %v\\n\", err)\n        fmt.Fprintf(os.Stderr, \"Full HTTP response: %v\\n\", r)\n        responseErrors := api.UnwrapFullErrors(err)\n        if responseErrors != nil {\n            for _, responseError := range responseErrors.Errors {\n                fmt.Fprintf(os.Stderr, \"Full error message: %v\\n\", *responseError.Message)\n            }\n        }\n    }\n    // response from `ListWarehouses`: ListWarehouses200Response\n    fmt.Fprintf(os.Stdout, \"Response from `WarehousesAPI.ListWarehouses`: %v\\n\", resp.GetData())\n}"
+          }
+        ]
+      }
+    },
+    "/tracking-plans": {
+      "get": {
+        "summary": "List Tracking Plans",
+        "parameters": [
+          {
+            "in": "query",
+            "required": false,
+            "name": "type",
+            "description": "Requests Tracking Plans of a certain type. If omitted, lists all types.\n\nThis parameter exists in v1.",
+            "schema": {
+              "description": "Requests Tracking Plans of a certain type. If omitted, lists all types.",
+              "enum": [
+                "ENGAGE",
+                "LIVE",
+                "PROPERTY_LIBRARY",
+                "RULE_LIBRARY",
+                "TEMPLATE"
+              ],
+              "type": "string",
+              "title": "type"
+            },
+            "example": "LIVE"
+          },
+          {
+            "in": "query",
+            "required": false,
+            "name": "pagination",
+            "description": "Pagination options.\n\nThis parameter exists in v1.",
+            "schema": {
+              "$ref": "#/components/schemas/PaginationInput"
+            },
+            "example": "pagination.count=2"
+          }
+        ],
+        "deprecated": false,
+        "description": "Returns a list of Tracking Plans.\n\n\n\n• In order to successfully call this endpoint, the specified Workspace needs to have the Protocols feature enabled. Please reach out to your customer success manager for more information.",
+        "operationId": "listTrackingPlans",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/vnd.segment.v1+json": {
+                "schema": {
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/ListTrackingPlansV1Output"
+                    }
+                  }
+                },
+                "example": {
+                  "data": {
+                    "trackingPlans": [
+                      {
+                        "id": "tp_sprout_rVGCC6WdrNxjCf6JpCHP",
+                        "name": "New TP",
+                        "resourceSchemaId": "rs_1yVwS3zy60dONy9UhCyDqMmVvAE",
+                        "slug": "",
+                        "description": "",
+                        "type": "LIVE",
+                        "updatedAt": "2006-01-02T15:04:05.000Z",
+                        "createdAt": "2006-01-02T15:04:05.000Z"
+                      }
+                    ],
+                    "pagination": {
+                      "current": "MA=="
+                    }
+                  }
+                }
+              },
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/ListTrackingPlansV1Output"
+                    }
+                  }
+                },
+                "example": {
+                  "data": {
+                    "trackingPlans": [
+                      {
+                        "id": "tp_sprout_rVGCC6WdrNxjCf6JpCHP",
+                        "name": "New TP",
+                        "resourceSchemaId": "rs_1yVwS3zy60dONy9UhCyDqMmVvAE",
+                        "slug": "",
+                        "description": "",
+                        "type": "LIVE",
+                        "updatedAt": "2006-01-02T15:04:05.000Z",
+                        "createdAt": "2006-01-02T15:04:05.000Z"
+                      }
+                    ],
+                    "pagination": {
+                      "current": "MA=="
+                    }
+                  }
+                }
+              },
+              "application/vnd.segment.v1beta+json": {
+                "schema": {
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/ListTrackingPlansV1Output"
+                    }
+                  }
+                },
+                "example": {
+                  "data": {
+                    "trackingPlans": [
+                      {
+                        "id": "tp_sprout_rVGCC6WdrNxjCf6JpCHP",
+                        "name": "New TP",
+                        "resourceSchemaId": "rs_1yVwS3zy60dONy9UhCyDqMmVvAE",
+                        "slug": "",
+                        "description": "",
+                        "type": "LIVE",
+                        "updatedAt": "2006-01-02T15:04:05.000Z",
+                        "createdAt": "2006-01-02T15:04:05.000Z"
+                      }
+                    ],
+                    "pagination": {
+                      "current": "MA=="
+                    }
+                  }
+                }
+              },
+              "application/vnd.segment.v1alpha+json": {
+                "schema": {
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/ListTrackingPlansV1Output"
+                    }
+                  }
+                },
+                "example": {
+                  "data": {
+                    "trackingPlans": [
+                      {
+                        "id": "tp_sprout_rVGCC6WdrNxjCf6JpCHP",
+                        "name": "New TP",
+                        "resourceSchemaId": "rs_1yVwS3zy60dONy9UhCyDqMmVvAE",
+                        "slug": "",
+                        "description": "",
+                        "type": "LIVE",
+                        "updatedAt": "2006-01-02T15:04:05.000Z",
+                        "createdAt": "2006-01-02T15:04:05.000Z"
+                      }
+                    ],
+                    "pagination": {
+                      "current": "MA=="
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Resource not found",
+            "content": {
+              "application/json": {
+                "example": {
+                  "errors": [
+                    {
+                      "type": "NotFound",
+                      "message": "Resource not found"
+                    }
+                  ]
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/RequestErrorEnvelope"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation failure",
+            "content": {
+              "application/json": {
+                "example": {
+                  "errors": [
+                    {
+                      "type": "ValidationFailure",
+                      "message": "Validation failure"
+                    }
+                  ]
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/RequestErrorEnvelope"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many requests",
+            "content": {
+              "application/json": {
+                "example": {
+                  "errors": [
+                    {
+                      "type": "RateLimited",
+                      "message": "Rate limit exceeded"
+                    }
+                  ]
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/RequestErrorEnvelope"
+                }
+              }
+            },
+            "headers": {
+              "Retry-After": {
+                "description": "Number of whole seconds to wait before retrying. Sent when the request was rejected because the authentication token is rate limited. Prefer this over your own backoff schedule when present.",
+                "schema": {
+                  "type": "string",
+                  "example": "60"
+                }
+              }
+            }
+          }
+        },
+        "x-domain-hierarchy": [
+          "Protocols",
+          "Tracking Plans"
+        ],
+        "tags": [
+          "Tracking Plans"
+        ],
+        "x-codeSamples": [
+          {
+            "lang": "TypeScript",
+            "source": "import { configureApis, unwrap } from '@segment/public-api-sdk-typescript'\n\nconst api = configureApis('/* Insert your Public API token here */')\n\ntry {\n  const result = await unwrap(api.trackingPlans.listTrackingPlans())\n  console.log(JSON.stringify(result))\n} catch (e) {\n  console.log('ERROR:', e)\n}\n"
+          },
+          {
+            "lang": "Java",
+            "source": "// Import classes:\nimport com.segment.publicapi.ApiClient;\nimport com.segment.publicapi.ApiException;\nimport com.segment.publicapi.Configuration;\nimport com.segment.publicapi.auth.*;\nimport com.segment.publicapi.models.*;\nimport com.segment.publicapi.api.TrackingPlansApi;\n\npublic class Example {\n    public static void main(String[] args) {\n        ApiClient defaultClient = Configuration.getDefaultApiClient();\n        \n        // Configure HTTP bearer authorization: token\n        HttpBearerAuth token = (HttpBearerAuth) defaultClient.getAuthentication(\"token\");\n        token.setBearerToken(\"BEARER TOKEN\");\n\n        TrackingPlansApi apiInstance = new TrackingPlansApi(defaultClient);\n        String type = \"ENGAGE\"; // String | Requests Tracking Plans of a certain type. If omitted, lists all types.  This parameter exists in v1.\n        PaginationInput pagination = new PaginationInput(); // PaginationInput | Pagination options.  This parameter exists in v1.\n        try {\n            ListTrackingPlans200Response result = apiInstance.listTrackingPlans(type, pagination);\n            System.out.println(result);\n        } catch (ApiException e) {\n            System.err.println(\"Exception when calling TrackingPlansApi#listTrackingPlans\");\n            System.err.println(\"Status code: \" + e.getCode());\n            System.err.println(\"Reason: \" + e.getResponseBody());\n            System.err.println(\"Response headers: \" + e.getResponseHeaders());\n            e.printStackTrace();\n        }\n    }\n}"
+          },
+          {
+            "lang": "Python",
+            "source": "import time\nimport os\nimport segment_public_api\nfrom segment_public_api.models.list_tracking_plans200_response import ListTrackingPlans200Response\nfrom segment_public_api.models.pagination_input import PaginationInput\nfrom segment_public_api.rest import ApiException\nfrom pprint import pprint\n\n\n\n# Configure Bearer authorization: token\nconfiguration = segment_public_api.Configuration(\n    access_token = os.environ[\"BEARER_TOKEN\"]\n)\n# Enter a context with an instance of the API client\nwith segment_public_api.ApiClient(configuration) as api_client:\n    # Create an instance of the API class\n    api_instance = segment_public_api.TrackingPlansApi(api_client)\n    type = 'LIVE' # str | Requests Tracking Plans of a certain type. If omitted, lists all types.  This parameter exists in v1. (optional)\n    pagination = segment_public_api.PaginationInput(count=10) # PaginationInput | Pagination options.  This parameter exists in v1. (optional)\n\n    try:\n        # List Tracking Plans\n        api_response = api_instance.list_tracking_plans(type=type, pagination=pagination)\n        print(\"The response of TrackingPlansApi->list_tracking_plans:\\n\")\n        pprint(api_response)\n    except Exception as e:\n        print(\"Exception when calling TrackingPlansApi->list_tracking_plans: %s\\n\" % e)"
+          },
+          {
+            "lang": "Go",
+            "source": "package main\n\nimport (\n    \"context\"\n    \"fmt\"\n    \"os\"\n    api \"github.com/segmentio/public-api-sdk-go\"\n)\n\nfunc main() {\n    type_ := \"LIVE\" // string | Requests Tracking Plans of a certain type. If omitted, lists all types.  This parameter exists in v1. (optional)\n    pagination := *api.NewPaginationInput(10) // PaginationInput | Pagination options.  This parameter exists in v1. (optional)\n\n    configuration := api.NewConfiguration()\n    apiClient := api.NewAPIClient(configuration)\n    token := \"<BEARER_TOKEN>\"\n    ctx := context.WithValue(context.Background(), api.ContextAccessToken, token)\n    resp, r, err := apiClient.TrackingPlansAPI.ListTrackingPlans(ctx).Type_(type_).Pagination(pagination).Execute()\n    if err != nil {\n        fmt.Fprintf(os.Stderr, \"Error when calling `TrackingPlansAPI.ListTrackingPlans``: %v\\n\", err)\n        fmt.Fprintf(os.Stderr, \"Full HTTP response: %v\\n\", r)\n        responseErrors := api.UnwrapFullErrors(err)\n        if responseErrors != nil {\n            for _, responseError := range responseErrors.Errors {\n                fmt.Fprintf(os.Stderr, \"Full error message: %v\\n\", *responseError.Message)\n            }\n        }\n    }\n    // response from `ListTrackingPlans`: ListTrackingPlans200Response\n    fmt.Fprintf(os.Stdout, \"Response from `TrackingPlansAPI.ListTrackingPlans`: %v\\n\", resp.GetData())\n}"
+          }
+        ]
+      }
+    }
+  },
+  "components": {
+    "securitySchemes": {
+      "token": {
+        "type": "http",
+        "scheme": "bearer"
+      }
+    },
+    "schemas": {
+      "DestinationMetadataV1": {
+        "description": "Represents a Destination within Segment.\n\nA Destination is a target for Segment to forward data to, and represents a tool or storage Destination.",
+        "title": "DestinationMetadataV1",
+        "type": "object",
+        "properties": {
+          "id": {
+            "description": "The id of the Destination metadata.\n\nConfig API note: analogous to `name`.",
+            "type": "string",
+            "title": "id"
+          },
+          "name": {
+            "description": "The user-friendly name of the Destination.\n\nConfig API note: equal to `displayName`.",
+            "type": "string",
+            "title": "name"
+          },
+          "description": {
+            "description": "The description of the Destination.",
+            "type": "string",
+            "title": "description"
+          },
+          "slug": {
+            "description": "The slug used to identify the Destination in the Segment app.",
+            "type": "string",
+            "title": "slug"
+          },
+          "logos": {
+            "description": "The Destination's logos.",
+            "title": "logos",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/LogosBeta"
+              }
+            ]
+          },
+          "options": {
+            "description": "Options configured for the Destination.",
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/IntegrationOptionBeta"
+            },
+            "title": "options"
+          },
+          "status": {
+            "description": "Support status of the Destination.",
+            "enum": [
+              "DEPRECATED",
+              "PRIVATE_BETA",
+              "PRIVATE_BUILDING",
+              "PRIVATE_SUBMITTED",
+              "PUBLIC",
+              "PUBLIC_BETA",
+              "UNAVAILABLE"
+            ],
+            "type": "string",
+            "title": "status"
+          },
+          "previousNames": {
+            "description": "A list of names previously used by the Destination.",
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "title": "previousNames"
+          },
+          "categories": {
+            "description": "A list of categories with which the Destination is associated.",
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "title": "categories"
+          },
+          "website": {
+            "description": "A website URL for this Destination.",
+            "type": "string",
+            "title": "website"
+          },
+          "components": {
+            "description": "A list of components this Destination provides.",
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DestinationMetadataComponentV1"
+            },
+            "title": "components"
+          },
+          "supportedFeatures": {
+            "description": "Features that this Destination supports.\n\nConfig API note: holds `browserUnbundling` fields.",
+            "title": "supportedFeatures",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/DestinationMetadataFeaturesV1"
+              }
+            ]
+          },
+          "supportedMethods": {
+            "description": "Methods that this Destination supports.\n\nConfig API note: equal to `methods`.",
+            "title": "supportedMethods",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/DestinationMetadataMethodsV1"
+              }
+            ]
+          },
+          "supportedPlatforms": {
+            "description": "Platforms from which the Destination receives events.\n\nConfig API note: equal to `platforms`.",
+            "title": "supportedPlatforms",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/DestinationMetadataPlatformsV1"
+              }
+            ]
+          },
+          "actions": {
+            "description": "Actions available for the Destination.",
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DestinationMetadataActionV1"
+            },
+            "title": "actions"
+          },
+          "presets": {
+            "description": "Predefined Destination subscriptions that can optionally be applied when connecting a new instance of the Destination.",
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DestinationMetadataSubscriptionPresetV1"
+            },
+            "title": "presets"
+          },
+          "contacts": {
+            "description": "Contact info for Integration Owners.",
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Contact"
+            },
+            "title": "contacts"
+          },
+          "partnerOwned": {
+            "description": "Partner Owned flag.",
+            "type": "boolean",
+            "title": "partnerOwned"
+          },
+          "supportedRegions": {
+            "description": "A list of supported regions for this Destination.",
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "title": "supportedRegions"
+          },
+          "regionEndpoints": {
+            "description": "The list of regional endpoints for this Destination.",
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "title": "regionEndpoints"
+          },
+          "multiInstanceSupportedVersion": {
+            "description": "This Destination's support for multiple instance types.",
+            "type": "string",
+            "title": "multiInstanceSupportedVersion"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "actions",
+          "categories",
+          "components",
+          "description",
+          "id",
+          "logos",
+          "name",
+          "options",
+          "presets",
+          "previousNames",
+          "slug",
+          "status",
+          "supportedFeatures",
+          "supportedMethods",
+          "supportedPlatforms",
+          "website"
+        ]
+      },
+      "Contact": {
+        "description": "The contact info for Integration Owners.",
+        "title": "Contact",
+        "type": "object",
+        "properties": {
+          "name": {
+            "description": "Name of this contact.",
+            "type": "string",
+            "title": "name"
+          },
+          "email": {
+            "description": "Email of this contact.",
+            "type": "string",
+            "title": "email"
+          },
+          "role": {
+            "description": "Role of this contact.",
+            "type": "string",
+            "title": "role"
+          },
+          "isPrimary": {
+            "description": "Whether this is a primary contact.",
+            "type": "boolean",
+            "title": "isPrimary"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "email"
+        ]
+      },
+      "DestinationMetadataComponentV1": {
+        "description": "Represents a component this Destination provides.",
+        "title": "DestinationMetadataComponentV1",
+        "type": "object",
+        "properties": {
+          "type": {
+            "description": "The component type.",
+            "enum": [
+              "ANDROID",
+              "BROWSER",
+              "IOS",
+              "SERVER"
+            ],
+            "type": "string",
+            "title": "type"
+          },
+          "code": {
+            "description": "Link to the repository hosting the code for this component.",
+            "type": "string",
+            "title": "code"
+          },
+          "owner": {
+            "description": "The owner of this component. Either 'SEGMENT' or 'PARTNER'.",
+            "enum": [
+              "PARTNER",
+              "SEGMENT"
+            ],
+            "type": "string",
+            "title": "owner"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "code",
+          "type"
+        ]
+      },
+      "DestinationMetadataMethodsV1": {
+        "description": "Represents methods that a given Destination supports.",
+        "title": "DestinationMetadataMethodsV1",
+        "type": "object",
+        "properties": {
+          "pageview": {
+            "description": "Identifies if the Destination supports the `pageview` method.",
+            "type": "boolean",
+            "title": "pageview"
+          },
+          "identify": {
+            "description": "Identifies if the Destination supports the `identify` method.",
+            "type": "boolean",
+            "title": "identify"
+          },
+          "alias": {
+            "description": "Identifies if the Destination supports the `alias` method.",
+            "type": "boolean",
+            "title": "alias"
+          },
+          "track": {
+            "description": "Identifies if the Destination supports the `track` method.",
+            "type": "boolean",
+            "title": "track"
+          },
+          "group": {
+            "description": "Identifies if the Destination supports the `group` method.",
+            "type": "boolean",
+            "title": "group"
+          }
+        },
+        "additionalProperties": false
+      },
+      "DestinationMetadataPlatformsV1": {
+        "description": "Represents platforms that a given Destination supports.",
+        "title": "DestinationMetadataPlatformsV1",
+        "type": "object",
+        "properties": {
+          "browser": {
+            "description": "Whether this Destination supports browser events.",
+            "type": "boolean",
+            "title": "browser"
+          },
+          "server": {
+            "description": "Whether this Destination supports server events.",
+            "type": "boolean",
+            "title": "server"
+          },
+          "mobile": {
+            "description": "Whether this Destination supports mobile events.",
+            "type": "boolean",
+            "title": "mobile"
+          },
+          "warehouse": {
+            "description": "Whether this Destination supports Warehouse events.",
+            "type": "boolean",
+            "title": "warehouse"
+          },
+          "cloudAppObject": {
+            "description": "Whether this Destination supports cloud app object events.",
+            "type": "boolean",
+            "title": "cloudAppObject"
+          },
+          "linkedAudiences": {
+            "description": "Whether this Destination supports linked audiences.",
+            "type": "boolean",
+            "title": "linkedAudiences"
+          }
+        },
+        "additionalProperties": false
+      },
+      "DestinationMetadataFeaturesV1": {
+        "description": "Represents features that a given Destination supports.",
+        "title": "DestinationMetadataFeaturesV1",
+        "type": "object",
+        "properties": {
+          "cloudModeInstances": {
+            "description": "This Destination's support level for cloud mode instances.\nThe values '0' and 'NONE', and '1' and 'SINGLE' are equivalent.",
+            "enum": [
+              "0",
+              "1",
+              "MULTIPLE",
+              "NONE",
+              "SINGLE"
+            ],
+            "type": "string",
+            "title": "cloudModeInstances"
+          },
+          "deviceModeInstances": {
+            "description": "This Destination's support level for device mode instances.\nSupport for multiple device mode instances is currently not planned.\nThe values '0' and 'NONE', and '1' and 'SINGLE' are equivalent.",
+            "enum": [
+              "0",
+              "1",
+              "NONE",
+              "SINGLE"
+            ],
+            "type": "string",
+            "title": "deviceModeInstances"
+          },
+          "replay": {
+            "description": "Whether this Destination supports replays.",
+            "type": "boolean",
+            "title": "replay"
+          },
+          "browserUnbundling": {
+            "description": "Whether this Destination supports browser unbundling.",
+            "type": "boolean",
+            "title": "browserUnbundling"
+          },
+          "browserUnbundlingPublic": {
+            "description": "Whether this Destination supports public browser unbundling.",
+            "type": "boolean",
+            "title": "browserUnbundlingPublic"
+          }
+        },
+        "additionalProperties": false
+      },
+      "DestinationMetadataActionV1": {
+        "description": "Represents an Action, a building block of behavior that can be performed by the Destination.",
+        "title": "DestinationMetadataActionV1",
+        "type": "object",
+        "properties": {
+          "id": {
+            "description": "The primary key of the action.",
+            "type": "string",
+            "title": "id"
+          },
+          "slug": {
+            "description": "A machine-readable key unique to the action definition.",
+            "type": "string",
+            "title": "slug"
+          },
+          "name": {
+            "description": "A human-readable name for the action.",
+            "type": "string",
+            "title": "name"
+          },
+          "description": {
+            "description": "A human-readable description of the action. May include Markdown.",
+            "type": "string",
+            "title": "description"
+          },
+          "platform": {
+            "description": "The platform on which this action runs.",
+            "enum": [
+              "CLOUD",
+              "MOBILE",
+              "WEB"
+            ],
+            "type": "string",
+            "title": "platform"
+          },
+          "hidden": {
+            "description": "Whether the action should be hidden.",
+            "type": "boolean",
+            "title": "hidden"
+          },
+          "defaultTrigger": {
+            "description": "The default value used as the trigger when connecting this action.",
+            "type": "string",
+            "title": "defaultTrigger",
+            "nullable": true
+          },
+          "fields": {
+            "description": "The fields expected in order to perform the action.",
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DestinationMetadataActionFieldV1"
+            },
+            "title": "fields"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "defaultTrigger",
+          "description",
+          "fields",
+          "hidden",
+          "id",
+          "name",
+          "platform",
+          "slug"
+        ]
+      },
+      "DestinationMetadataActionFieldV1": {
+        "description": "Represents a field used in configuring an action.",
+        "title": "DestinationMetadataActionFieldV1",
+        "type": "object",
+        "properties": {
+          "id": {
+            "description": "The primary key of the field.",
+            "type": "string",
+            "title": "id"
+          },
+          "sortOrder": {
+            "description": "The order this particular field is (used in the UI for displaying the fields in a specified order).",
+            "type": "number",
+            "title": "sortOrder"
+          },
+          "fieldKey": {
+            "description": "A unique machine-readable key for the field. Should ideally match the expected key in the action\\'s API request.",
+            "type": "string",
+            "title": "fieldKey"
+          },
+          "label": {
+            "description": "A human-readable label for this value.",
+            "type": "string",
+            "title": "label"
+          },
+          "type": {
+            "description": "The data type for this value.",
+            "enum": [
+              "BOOLEAN",
+              "DATETIME",
+              "HIDDEN",
+              "INTEGER",
+              "NUMBER",
+              "OBJECT",
+              "PASSWORD",
+              "STRING",
+              "TEXT"
+            ],
+            "type": "string",
+            "title": "type"
+          },
+          "description": {
+            "description": "A human-readable description of this value. You can use Markdown.",
+            "type": "string",
+            "title": "description"
+          },
+          "placeholder": {
+            "description": "An example value displayed but not saved.",
+            "type": "string",
+            "title": "placeholder"
+          },
+          "defaultValue": {
+            "description": "A default value that is saved the first time an action is created.",
+            "title": "defaultValue"
+          },
+          "required": {
+            "description": "Whether this field is required.",
+            "type": "boolean",
+            "title": "required"
+          },
+          "multiple": {
+            "description": "Whether a user can provide multiples of this field.",
+            "type": "boolean",
+            "title": "multiple"
+          },
+          "choices": {
+            "description": "A list of machine-readable value/label pairs to populate a static dropdown.",
+            "title": "choices"
+          },
+          "dynamic": {
+            "description": "Whether this field should execute a dynamic request to fetch choices to populate a dropdown. When true, `choices` is ignored.",
+            "type": "boolean",
+            "title": "dynamic"
+          },
+          "allowNull": {
+            "description": "Whether this field allows null values.",
+            "type": "boolean",
+            "title": "allowNull"
+          },
+          "hidden": {
+            "description": "Whether the action field should be hidden or not.",
+            "type": "boolean",
+            "title": "hidden"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "allowNull",
+          "description",
+          "dynamic",
+          "fieldKey",
+          "id",
+          "label",
+          "multiple",
+          "required",
+          "sortOrder",
+          "type"
+        ]
+      },
+      "DestinationMetadataSubscriptionPresetV1": {
+        "description": "Represents a set of defaults for a Destination subscription.",
+        "title": "DestinationMetadataSubscriptionPresetV1",
+        "type": "object",
+        "properties": {
+          "actionId": {
+            "description": "The unique identifier for the Destination Action to trigger.",
+            "type": "string",
+            "title": "actionId"
+          },
+          "name": {
+            "description": "The name of the subscription.",
+            "type": "string",
+            "title": "name"
+          },
+          "fields": {
+            "description": "The default settings for action fields.",
+            "type": "object",
+            "additionalProperties": true,
+            "title": "fields"
+          },
+          "trigger": {
+            "description": "FQL string that describes what events should trigger an action. See https://segment.com/docs/config-api/fql/ for more information regarding Segment's Filter Query Language (FQL).",
+            "type": "string",
+            "title": "trigger"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "actionId",
+          "fields",
+          "name",
+          "trigger"
+        ]
+      },
+      "DestinationV1": {
+        "description": "Business tools or apps that you can connect to the data flowing through Segment.\n\nThis is equal to the Destination object in Config API, with the following fields omitted:\n- catalogId\n- createTime\n- updateTime\n- connectionMode.",
+        "title": "DestinationV1",
+        "type": "object",
+        "properties": {
+          "id": {
+            "description": "The unique identifier of this instance of a Destination.\n\nConfig API note: analogous to `name`.",
+            "type": "string",
+            "title": "id"
+          },
+          "name": {
+            "description": "The name of this instance of a Destination.\n\nConfig API note: equal to `displayName`.",
+            "type": "string",
+            "title": "name"
+          },
+          "enabled": {
+            "description": "Whether this instance of a Destination receives data.",
+            "type": "boolean",
+            "title": "enabled"
+          },
+          "metadata": {
+            "description": "The metadata of the Destination of which this Destination is an instance of. For example, Google Analytics or Amplitude.",
+            "title": "metadata",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/DestinationMetadataV1"
+              }
+            ]
+          },
+          "sourceId": {
+            "description": "The id of a Source connected to this instance of a Destination.\n\nConfig API note: analogous to `parent`.",
+            "type": "string",
+            "title": "sourceId"
+          },
+          "settings": {
+            "description": "The collection of settings associated with a Destination.\n\nConfig API note: equal to `config`.",
+            "type": "object",
+            "additionalProperties": true,
+            "title": "settings"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "enabled",
+          "id",
+          "metadata",
+          "settings",
+          "sourceId"
+        ]
+      },
+      "ListDestinationsV1Output": {
+        "description": "Returns all Destinations connected to the current Workspace.",
+        "title": "ListDestinationsV1Output",
+        "type": "object",
+        "properties": {
+          "destinations": {
+            "description": "The list that contains the Destinations connected to the Workspace.",
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DestinationV1"
+            },
+            "title": "destinations"
+          },
+          "pagination": {
+            "description": "Information about the pagination of this response.",
+            "title": "pagination",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/PaginationOutput"
+              }
+            ]
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "destinations",
+          "pagination"
+        ]
+      },
+      "IntegrationOptionBeta": {
+        "description": "Describes an Integration option field required to set up a Segment Integration such as Sources, Destinations, or\nwarehouses.",
+        "title": "IntegrationOptionBeta",
+        "type": "object",
+        "properties": {
+          "name": {
+            "description": "The name identifying this option in the context of a Segment Integration.",
+            "type": "string",
+            "title": "name"
+          },
+          "type": {
+            "description": "Defines the type for this option in the schema. Types are most commonly strings, but may also represent other\nprimitive types, such as booleans, and numbers, as well as complex types, such as objects and arrays.",
+            "type": "string",
+            "title": "type"
+          },
+          "required": {
+            "description": "Whether this is a required option when setting up the Integration.",
+            "type": "boolean",
+            "title": "required"
+          },
+          "description": {
+            "description": "An optional short text description of the field.",
+            "type": "string",
+            "title": "description"
+          },
+          "defaultValue": {
+            "description": "An optional default value for the field.",
+            "title": "defaultValue"
+          },
+          "label": {
+            "description": "An optional label for this field.",
+            "type": "string",
+            "title": "label"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "name",
+          "required",
+          "type"
+        ]
+      },
+      "LabelV1": {
+        "description": "A label lets Workspace owners assign permissions to users, and grant these users access to groups.\n\nA Workspace owner may use labels to grant users access to groups of resources.\n\nWhen you add a label to a Source or Personas Spaces, any users granted access to that label gain access to those\nresources.\n\nAll Workspaces include labels for Dev (development) and Prod (production) environments. On top of those, Free and\nTeam plan customers may create up to five labels.\n\nCustomers with the Enterprise pricing package may create an unlimited number of labels.",
+        "title": "LabelV1",
+        "type": "object",
+        "properties": {
+          "key": {
+            "description": "The key that represents the name of this label.",
+            "type": "string",
+            "title": "key"
+          },
+          "value": {
+            "description": "The value associated with the key of this label.",
+            "type": "string",
+            "title": "value"
+          },
+          "description": {
+            "description": "An optional description of the purpose of this label.",
+            "type": "string",
+            "title": "description"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "key",
+          "value"
+        ]
+      },
+      "LogosBeta": {
+        "description": "Represents a logo.",
+        "title": "LogosBeta",
+        "type": "object",
+        "properties": {
+          "default": {
+            "description": "The default URL for this logo.",
+            "type": "string",
+            "title": "default"
+          },
+          "mark": {
+            "description": "The logo mark.",
+            "type": "string",
+            "title": "mark",
+            "nullable": true
+          },
+          "alt": {
+            "description": "The alternative text for this logo.",
+            "type": "string",
+            "title": "alt",
+            "nullable": true
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "default"
+        ]
+      },
+      "SourceMetadataV1": {
+        "description": "A website, server library, mobile SDK, or cloud application which can send data into Segment.",
+        "title": "SourceMetadataV1",
+        "type": "object",
+        "properties": {
+          "id": {
+            "description": "The id for this Source metadata in the Segment catalog.\n\nConfig API note: analogous to `name`.",
+            "type": "string",
+            "title": "id"
+          },
+          "name": {
+            "description": "The user-friendly name of this Source.\n\nConfig API note: equal to `displayName`.",
+            "type": "string",
+            "title": "name"
+          },
+          "slug": {
+            "description": "The slug that identifies this Source in the Segment app.\n\nConfig API note: equal to `name`.",
+            "type": "string",
+            "title": "slug"
+          },
+          "description": {
+            "description": "The description of this Source.",
+            "type": "string",
+            "title": "description"
+          },
+          "logos": {
+            "description": "The logos for this Source.",
+            "title": "logos",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/LogosBeta"
+              }
+            ]
+          },
+          "options": {
+            "description": "Options for this Source.",
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/IntegrationOptionBeta"
+            },
+            "title": "options"
+          },
+          "categories": {
+            "description": "A list of categories this Source belongs to.",
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "title": "categories"
+          },
+          "isCloudEventSource": {
+            "description": "True if this is a Cloud Event Source.",
+            "type": "boolean",
+            "title": "isCloudEventSource"
+          },
+          "status": {
+            "description": "Support status of the Source.",
+            "enum": [
+              "DEPRECATED",
+              "PRIVATE_BETA",
+              "PRIVATE_BUILDING",
+              "PRIVATE_SUBMITTED",
+              "PUBLIC",
+              "PUBLIC_BETA",
+              "UNAVAILABLE"
+            ],
+            "type": "string",
+            "title": "status"
+          },
+          "partnerOwned": {
+            "description": "Partner Owned flag.",
+            "type": "boolean",
+            "title": "partnerOwned"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "categories",
+          "description",
+          "id",
+          "isCloudEventSource",
+          "logos",
+          "name",
+          "options",
+          "slug",
+          "status"
+        ]
+      },
+      "SourceAlpha": {
+        "description": "Defines a data Source for Segment data.",
+        "title": "SourceAlpha",
+        "type": "object",
+        "properties": {
+          "id": {
+            "description": "The id of the Source.\n\nConfig API note: analogous to `name`.",
+            "type": "string",
+            "title": "id"
+          },
+          "slug": {
+            "description": "The slug used to identify the Source in the Segment app.\n\nConfig API note: equal to `name`.",
+            "type": "string",
+            "title": "slug"
+          },
+          "name": {
+            "description": "The name of the Source.\n\nConfig API note: equal to `displayName`.",
+            "type": "string",
+            "title": "name"
+          },
+          "metadata": {
+            "description": "The metadata for the Source.\n\nConfig API note: includes `catalogName` and `catalogId`.",
+            "title": "metadata",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/SourceMetadataV1"
+              }
+            ]
+          },
+          "workspaceId": {
+            "description": "The id of the Workspace that owns the Source.\n\nConfig API note: equal to `parent`.",
+            "type": "string",
+            "title": "workspaceId"
+          },
+          "enabled": {
+            "description": "Enable to receive data from the Source.",
+            "type": "boolean",
+            "title": "enabled"
+          },
+          "writeKeys": {
+            "description": "The write keys used to send data from the Source. This field is left empty when the current token does not have the\n'source admin' permission.",
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "title": "writeKeys"
+          },
+          "settings": {
+            "description": "The settings associated with the Source.",
+            "title": "settings",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/SourceSettingsAlpha"
+              }
+            ]
+          },
+          "labels": {
+            "description": "A list of labels applied to the Source.",
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/LabelV1"
+            },
+            "title": "labels"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "enabled",
+          "id",
+          "labels",
+          "metadata",
+          "slug",
+          "workspaceId",
+          "writeKeys"
+        ]
+      },
+      "SourceSettingsAlpha": {
+        "description": "A key-value object that contains instance-specific settings for a Source.\n\nThe `options` field in the Source metadata defines the schema of this object.",
+        "title": "SourceSettingsAlpha",
+        "type": "object",
+        "additionalProperties": {}
+      },
+      "ListSourcesAlphaOutput": {
+        "description": "Returns a list of Sources that belong to the current Workspace.",
+        "title": "ListSourcesAlphaOutput",
+        "type": "object",
+        "properties": {
+          "sources": {
+            "description": "A list of Sources that belong to the Workspace.",
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SourceAlpha"
+            },
+            "title": "sources"
+          },
+          "pagination": {
+            "description": "Information about the pagination of this response.",
+            "title": "pagination",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/PaginationOutput"
+              }
+            ]
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "pagination",
+          "sources"
+        ]
+      },
+      "SourceV1": {
+        "description": "Defines a data Source for Segment data.",
+        "title": "SourceV1",
+        "type": "object",
+        "properties": {
+          "id": {
+            "description": "The id of the Source.\n\nConfig API note: analogous to `name`.",
+            "type": "string",
+            "title": "id"
+          },
+          "slug": {
+            "description": "The slug used to identify the Source in the Segment app.\n\nConfig API note: equal to `name`.",
+            "type": "string",
+            "title": "slug"
+          },
+          "name": {
+            "description": "The name of the Source.\n\nConfig API note: equal to `displayName`.",
+            "type": "string",
+            "title": "name"
+          },
+          "metadata": {
+            "description": "The metadata for the Source.\n\nConfig API note: includes `catalogName` and `catalogId`.",
+            "title": "metadata",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/SourceMetadataV1"
+              }
+            ]
+          },
+          "workspaceId": {
+            "description": "The id of the Workspace that owns the Source.\n\nConfig API note: equal to `parent`.",
+            "type": "string",
+            "title": "workspaceId"
+          },
+          "enabled": {
+            "description": "Enable to receive data from the Source.",
+            "type": "boolean",
+            "title": "enabled"
+          },
+          "writeKeys": {
+            "description": "The write keys used to send data from the Source. This field is left empty when the current token does not have the\n'source admin' permission.",
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "title": "writeKeys"
+          },
+          "settings": {
+            "description": "The settings associated with the Source.",
+            "title": "settings",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/SourceSettingsV1"
+              }
+            ]
+          },
+          "labels": {
+            "description": "A list of labels applied to the Source.",
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/LabelV1"
+            },
+            "title": "labels"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "enabled",
+          "id",
+          "labels",
+          "metadata",
+          "slug",
+          "workspaceId",
+          "writeKeys"
+        ]
+      },
+      "SourceSettingsV1": {
+        "description": "A key-value object that contains instance-specific settings for a Source.\n\nThe `options` field in the Source metadata defines the schema of this object.",
+        "title": "SourceSettingsV1",
+        "type": "object",
+        "additionalProperties": {}
+      },
+      "ListSourcesV1Output": {
+        "description": "Returns a list of Sources that belong to the current Workspace.",
+        "title": "ListSourcesV1Output",
+        "type": "object",
+        "properties": {
+          "sources": {
+            "description": "A list of Sources that belong to the Workspace.",
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SourceV1"
+            },
+            "title": "sources"
+          },
+          "pagination": {
+            "description": "Information about the pagination of this response.",
+            "title": "pagination",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/PaginationOutput"
+              }
+            ]
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "pagination",
+          "sources"
+        ]
+      },
+      "TrackingPlanV1": {
+        "description": "Represents a Tracking Plan.",
+        "title": "TrackingPlanV1",
+        "type": "object",
+        "properties": {
+          "id": {
+            "description": "The Tracking Plan's identifier.\n\nConfig API note: analogous to `name`.",
+            "type": "string",
+            "title": "id"
+          },
+          "name": {
+            "description": "The Tracking Plan's name.\n\nConfig API note: equal to `displayName`.",
+            "type": "string",
+            "title": "name"
+          },
+          "slug": {
+            "description": "URL-friendly slug of this Tracking Plan.\n\nConfig API note: equal to `name`.",
+            "type": "string",
+            "title": "slug"
+          },
+          "description": {
+            "description": "The Tracking Plan's description.",
+            "type": "string",
+            "title": "description"
+          },
+          "type": {
+            "description": "The Tracking Plan's type.",
+            "enum": [
+              "ENGAGE",
+              "LIVE",
+              "PROPERTY_LIBRARY",
+              "RULE_LIBRARY",
+              "TEMPLATE"
+            ],
+            "type": "string",
+            "title": "type"
+          },
+          "updatedAt": {
+            "description": "The timestamp of the last change to the Tracking Plan.\n\nConfig API note: equal to `updateTime`.",
+            "type": "string",
+            "title": "updatedAt"
+          },
+          "createdAt": {
+            "description": "The timestamp of this Tracking Plan's creation.\n\nConfig API note: equal to `createTime`.",
+            "type": "string",
+            "title": "createdAt"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "type"
+        ]
+      },
+      "ListTrackingPlansV1Output": {
+        "description": "Lists the Tracking Plans associated with the current Workspace.",
+        "title": "ListTrackingPlansV1Output",
+        "type": "object",
+        "properties": {
+          "trackingPlans": {
+            "description": "A paginated list of Tracking Plans.",
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TrackingPlanV1"
+            },
+            "title": "trackingPlans"
+          },
+          "pagination": {
+            "description": "Information about the pagination of this response.",
+            "title": "pagination",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/PaginationOutput"
+              }
+            ]
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "pagination",
+          "trackingPlans"
+        ]
+      },
+      "WarehouseMetadataV1": {
+        "description": "The metadata for an instance of Segment’s data Warehouse product.",
+        "title": "WarehouseMetadataV1",
+        "type": "object",
+        "properties": {
+          "id": {
+            "description": "The id of this object.",
+            "type": "string",
+            "title": "id"
+          },
+          "name": {
+            "description": "The name of this object.",
+            "type": "string",
+            "title": "name"
+          },
+          "slug": {
+            "description": "A human-readable, unique identifier for object.",
+            "type": "string",
+            "title": "slug"
+          },
+          "description": {
+            "description": "A description, in English, of this object.",
+            "type": "string",
+            "title": "description"
+          },
+          "logos": {
+            "description": "Logo information for this object.",
+            "title": "logos",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/LogosBeta"
+              }
+            ]
+          },
+          "options": {
+            "description": "The Integration options for this object.",
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/IntegrationOptionBeta"
+            },
+            "title": "options"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "description",
+          "id",
+          "logos",
+          "name",
+          "options",
+          "slug"
+        ]
+      },
+      "WarehouseSettingsV1": {
+        "description": "A key-value object that contains instance-specific Warehouse settings.",
+        "title": "WarehouseSettingsV1",
+        "type": "object",
+        "additionalProperties": {}
+      },
+      "WarehouseV1": {
+        "description": "Defines a data Warehouse used as a Destination for Segment data.",
+        "title": "WarehouseV1",
+        "type": "object",
+        "properties": {
+          "id": {
+            "description": "The id of the Warehouse.",
+            "type": "string",
+            "title": "id"
+          },
+          "metadata": {
+            "description": "The metadata for the Warehouse.",
+            "title": "metadata",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/WarehouseMetadataV1"
+              }
+            ]
+          },
+          "workspaceId": {
+            "description": "The id of the Workspace that owns this Warehouse.",
+            "type": "string",
+            "title": "workspaceId"
+          },
+          "enabled": {
+            "description": "When set to true, this Warehouse receives data.",
+            "type": "boolean",
+            "title": "enabled"
+          },
+          "settings": {
+            "description": "The settings associated with this Warehouse.\n\nCommon settings are connection-related configuration used to connect to it, for example host, username, and port.",
+            "title": "settings",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/WarehouseSettingsV1"
+              }
+            ]
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "enabled",
+          "id",
+          "metadata",
+          "settings",
+          "workspaceId"
+        ]
+      },
+      "ListWarehousesV1Output": {
+        "description": "Returns a list of Warehouses that belong to a Workspace.",
+        "title": "ListWarehousesV1Output",
+        "type": "object",
+        "properties": {
+          "warehouses": {
+            "description": "A list of Warehouses that belong to the Workspace.",
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/WarehouseV1"
+            },
+            "title": "warehouses"
+          },
+          "pagination": {
+            "description": "Information about the pagination of this response.",
+            "title": "pagination",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/PaginationOutput"
+              }
+            ]
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "pagination",
+          "warehouses"
+        ]
+      },
+      "WarehouseSettingsV2": {
+        "description": "A key-value object that contains the settings for a Warehouse, derived from its associated Credential.",
+        "title": "WarehouseSettingsV2",
+        "type": "object",
+        "additionalProperties": {}
+      },
+      "WarehouseV2": {
+        "description": "Defines a data Warehouse used as a Destination for Segment data. Unlike the v1 Warehouse, a v2\nWarehouse always has a Credential — its connection settings are always derived from that\nCredential rather than being stored directly on the Warehouse. There is no `metadataId`; the\nWarehouse type is inferred from the Credential.",
+        "title": "WarehouseV2",
+        "type": "object",
+        "properties": {
+          "id": {
+            "description": "The id of the Warehouse.",
+            "type": "string",
+            "title": "id"
+          },
+          "workspaceId": {
+            "description": "The id of the Workspace that owns this Warehouse.",
+            "type": "string",
+            "title": "workspaceId"
+          },
+          "name": {
+            "description": "A human-readable name for this Warehouse.",
+            "type": "string",
+            "title": "name"
+          },
+          "enabled": {
+            "description": "When set to true, this Warehouse receives data.",
+            "type": "boolean",
+            "title": "enabled"
+          },
+          "credentialId": {
+            "description": "The id of the Credential this Warehouse is connected to.",
+            "type": "string",
+            "title": "credentialId"
+          },
+          "settings": {
+            "description": "The settings for this Warehouse, derived from its associated Credential.\n\nSensitive fields are redacted.",
+            "title": "settings",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/WarehouseSettingsV2"
+              }
+            ]
+          },
+          "createdAt": {
+            "description": "The time this Warehouse was created.",
+            "type": "string",
+            "title": "createdAt",
+            "nullable": true
+          },
+          "updatedAt": {
+            "description": "The time this Warehouse was last updated.",
+            "type": "string",
+            "title": "updatedAt",
+            "nullable": true
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "createdAt",
+          "credentialId",
+          "enabled",
+          "id",
+          "settings",
+          "updatedAt",
+          "workspaceId"
+        ]
+      },
+      "ListWarehousesV2Output": {
+        "description": "Returns a list of Warehouses that belong to a Workspace.",
+        "title": "ListWarehousesV2Output",
+        "type": "object",
+        "properties": {
+          "warehouses": {
+            "description": "A list of Warehouses that belong to the Workspace.",
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/WarehouseV2"
+            },
+            "title": "warehouses"
+          },
+          "pagination": {
+            "description": "Information about the pagination of this response.",
+            "title": "pagination",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/PaginationOutput"
+              }
+            ]
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "pagination",
+          "warehouses"
+        ]
+      },
+      "RequestError": {
+        "description": "Represents any error that could have occurred while performing a request.",
+        "title": "RequestError",
+        "type": "object",
+        "properties": {
+          "type": {
+            "description": "The type for this error (validation, server, unknown, etc).",
+            "type": "string",
+            "title": "type"
+          },
+          "message": {
+            "description": "An error message attached to this error.",
+            "type": "string",
+            "title": "message"
+          },
+          "field": {
+            "description": "The name of an input field from the request that triggered this error.",
+            "type": "string",
+            "title": "field"
+          },
+          "data": {
+            "description": "Any extra data associated with this error.",
+            "title": "data"
+          },
+          "status": {
+            "description": "Http status code.",
+            "type": "number",
+            "title": "status"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "type"
+        ]
+      },
+      "PaginationInput": {
+        "description": "Pagination parameters.\n\nEvery resource that returns a list of items in its `Output` object may contain a `PaginationInput` in its `Input`\nobject. Required, though some of its fields are optional.",
+        "title": "PaginationInput",
+        "type": "object",
+        "properties": {
+          "cursor": {
+            "description": "The page to request.\n\nAcceptable values to use here are in PaginationOutput objects, in the `current`, `next`, and `previous` keys.\n\nConsumers of the API must treat this value as opaque.",
+            "type": "string",
+            "title": "cursor"
+          },
+          "count": {
+            "description": "The number of items to retrieve in a page, between 1 and 1000.",
+            "type": "integer",
+            "title": "count"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "count"
+        ]
+      },
+      "PaginationOutput": {
+        "description": "Pagination metadata for a list response.\n\nResponses return this object alongside a list of resources, which provides the necessary metadata for manipulating a\npaginated collection. In operations that return lists, it's always present, though some of its fields might not be.",
+        "title": "PaginationOutput",
+        "type": "object",
+        "properties": {
+          "current": {
+            "description": "The current cursor within a collection.\n\nConsumers of the API must treat this value as opaque.",
+            "type": "string",
+            "title": "current"
+          },
+          "next": {
+            "description": "A pointer to the next page.\n\nThis does not return when you retrieve the last page.\n\nConsumers of the API must treat this value as opaque.",
+            "type": "string",
+            "title": "next",
+            "nullable": true
+          },
+          "previous": {
+            "description": "A pointer to the previous page.\n\nThis does not return when you retrieve the first page.\n\nConsumers of the API must treat this value as opaque.",
+            "type": "string",
+            "title": "previous",
+            "nullable": true
+          },
+          "totalEntries": {
+            "description": "The total number of entries available in the collection.\n\nIf calculating it impacts performance, the response may omit this field.",
+            "type": "number",
+            "title": "totalEntries"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "current"
+        ]
+      },
+      "RequestErrorEnvelope": {
+        "title": "RequestErrorEnvelope",
+        "description": "Envelope type for RequestErrors.",
+        "type": "object",
+        "properties": {
+          "errors": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RequestError"
+            }
+          }
+        },
+        "required": [
+          "errors"
+        ]
+      }
+    }
+  }
+}

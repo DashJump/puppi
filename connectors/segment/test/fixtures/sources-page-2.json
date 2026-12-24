@@ -1,0 +1,6 @@
+{
+  "data": {
+    "sources": [{ "id": "src_2", "slug": "ios", "name": "iOS" }],
+    "pagination": { "current": "Mw==", "next": null, "totalEntries": 2 }
+  }
+}

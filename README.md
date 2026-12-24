@@ -2,14 +2,14 @@
 
 # Puppi
 
-Puppi runs TypeScript data pipelines that bring data from the tools you use into your app, and checks every result before it goes live. Your pipelines live in your repo, your AI agent can write them, and you ship them like the rest of your app. This repo holds the SDK, CLI, executor-js, adapters and connectors, under Apache-2.0.
+Puppi data pipelines: write data pipelines in TypeScript, keep them in your repo, and Puppi runs and watches them, checking every result before it goes live. Your AI agent can write them, and you ship them like the rest of your app. See [puppi.dev](https://puppi.dev). The SDK, CLI and connectors are Apache-2.0. This repo holds the SDK, CLI, executor-js, adapters and connectors.
 
 You need Node.js 26 or newer.
 
 ## Install
 
 ```bash
-npm install -g @puppi/cli@0.3.0
+npm install -g @puppi/cli@0.4.0
 ```
 
 `puppi help` lists the commands. There is no `--version` flag.
@@ -22,7 +22,7 @@ npm install -g @puppi/cli@0.3.0
    puppi init my-pipeline
    ```
 
-   The command writes `README.md`, `puppi.config.ts`, `src/pipeline.ts`, `bindings.local.json`, `package.json`, `tsconfig.json`, and `.gitignore`. The connection is `files` (`@puppi/adapter-filesystem`). `bindings.local.json` sets `root` to `out/files`. The assets are `example/people` and `core/person`. `package.json` depends on `@puppi/sdk` at `^0.4.0`. `@puppi/adapter-filesystem`, `@puppi/cli`, and `typescript` are devDependencies.
+   The command writes `README.md`, `puppi.config.ts`, `src/pipeline.ts`, `bindings.local.json`, `package.json`, `tsconfig.json`, and `.gitignore`. The connection is `files` (`@puppi/adapter-filesystem`). `bindings.local.json` sets `root` to `out/files`. The assets are `example/people` and `core/person`. `package.json` depends on `@puppi/sdk` at `^0.4.1`. `@puppi/adapter-filesystem`, `@puppi/cli`, and `typescript` are devDependencies.
 
 2. Install the project's packages.
 
@@ -37,7 +37,7 @@ npm install -g @puppi/cli@0.3.0
    puppi login
    ```
 
-4. Deploy. `puppi deploy` builds, uploads the bundle, and activates it. With no `--env` and no `PUPPI_ENV`, it creates the hosted environment `default` the first time and reuses it after that.
+4. Deploy. `puppi deploy` builds, uploads the bundle, and activates it. With no `--env` and no `PUPPI_ENV`, it creates the hosted environment `default` the first time and reuses it after that. The engine assigns the storage prefix.
 
    ```bash
    puppi deploy

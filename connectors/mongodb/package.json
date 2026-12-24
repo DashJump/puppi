@@ -1,8 +1,15 @@
 {
   "name": "@puppi/adapter-mongodb",
   "version": "0.1.0",
-  "description": "Storage adapter for MongoDB. One materialization is one collection.",
-  "homepage": "https://github.com/DashJump/puppi",
+  "description": "MongoDB connector for Puppi TypeScript data pipelines",
+  "keywords": [
+    "connector",
+    "data-pipelines",
+    "etl",
+    "mongodb",
+    "typescript"
+  ],
+  "homepage": "https://puppi.dev",
   "bugs": {
     "url": "https://github.com/DashJump/puppi/issues"
   },

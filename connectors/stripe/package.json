@@ -1,8 +1,15 @@
 {
   "name": "@puppi/adapter-stripe",
-  "version": "0.1.2",
-  "description": "Source connector for the Stripe Customers API: bearer auth, pinned API version, cursor pages.",
-  "homepage": "https://github.com/DashJump/puppi",
+  "version": "0.1.3",
+  "description": "Stripe connector for Puppi TypeScript data pipelines",
+  "keywords": [
+    "connector",
+    "data-pipelines",
+    "etl",
+    "stripe",
+    "typescript"
+  ],
+  "homepage": "https://puppi.dev",
   "bugs": {
     "url": "https://github.com/DashJump/puppi/issues"
   },

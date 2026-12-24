@@ -5,7 +5,7 @@
 ## Install and preview
 
 ```bash
-npm install -g @puppi/cli@0.3.0
+npm install -g @puppi/cli@0.4.0
 puppi init my-pipeline
 cd my-pipeline
 npm install
@@ -21,7 +21,7 @@ The scaffold prints `puppi login`, `puppi deploy`, `puppi run`, and `puppi statu
 
 ## Hosted commands
 
-These need the key from `puppi login`. With no `--env` and no `PUPPI_ENV`, `deploy`, `run`, and `status` use the environment `default`. The first deploy creates it with executor `hosted`. The commands below name `prod` so they do not fall through to `default`.
+These need the key from `puppi login`. With no `--env` and no `PUPPI_ENV`, `deploy`, `run`, and `status` use the environment `default`. The first deploy creates it with executor `hosted`. The engine assigns the storage prefix. The commands below name `prod` so they do not fall through to `default`.
 
 ```bash
 puppi login
@@ -32,7 +32,7 @@ puppi run --wait --env prod
 puppi status --env prod
 ```
 
-`puppi env create` creates a hosted environment. Pass `--executor remote` for a worker pool you run.
+`puppi env create` creates a hosted environment. The engine assigns the storage prefix. Pass `--executor remote` for a worker pool you run. When a signing key is configured, the CLI signs `{kind, name, storage_prefix}` with that prefix and PUTs `/api/v1/environments/<name>/signature` before the first deploy.
 
 `puppi doctor` checks that the engine answers, the token is accepted, and this project's SDK matches the engine.
 
