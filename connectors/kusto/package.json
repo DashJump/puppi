@@ -2,7 +2,7 @@
   "name": "@puppi/adapter-kusto",
   "version": "0.1.0",
   "description": "Storage adapter for Azure Data Explorer. One materialization is one table.",
-  "homepage": "https://github.com/DashJump/puppi",
+  "homepage": "https://puppi.dev",
   "bugs": {
     "url": "https://github.com/DashJump/puppi/issues"
   },
