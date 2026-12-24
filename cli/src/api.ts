@@ -1,9 +1,10 @@
 /**
- * The hosted `/api/v1`. Every success is `{ data }`; a refusal is
- * `{ error, detail }` with a 4xx. Nothing here decides anything: it is
- * fetch, a bearer token, and the shapes. `PLACEMENTS` is the list
- * `puppi place` and `puppi env create --executor` check. A command that
- * only reads a placement takes `Environment.executor` as the server sent it.
+ * The hosted `/api/v1`. Every success is `{ data }`. A refusal is
+ * `{ error, detail }` with a 4xx. A 422 validation failure is
+ * `{ error, details }`, a map of field to messages. Nothing here decides
+ * anything: it is fetch, a bearer token, and the shapes. `PLACEMENTS` is
+ * the list `puppi place` and `puppi env create --executor` check. A command
+ * that only reads a placement takes `Environment.executor` as the server sent it.
  */
 
 /**
@@ -41,7 +42,7 @@ export interface Environment {
   schedules_paused: boolean;
   /** The placement the engine stored for this environment. */
   executor: string;
-  /** The client's signature over the name and storage prefix, when one was sent. */
+  /** The signature over `{kind, name, storage_prefix}`, when one is stored. */
   signature?: string | null;
   signing_key?: string | null;
   active_deployment_id: string | null;
@@ -235,6 +236,34 @@ export interface RollbackOutcome {
   run_id: string | null;
 }
 
+/** Turns a 422 `details` map into `field: message, message; other: message`. */
+function formatDetails(details: unknown): string {
+  if (typeof details !== "object" || details === null || Array.isArray(details)) return "";
+
+  const lines: string[] = [];
+
+  for (const [field, messages] of Object.entries(details)) {
+    const text = Array.isArray(messages)
+      ? messages.join(", ")
+      : typeof messages === "string"
+        ? messages
+        : "";
+
+    if (text) lines.push(`${field}: ${text}`);
+  }
+
+  return lines.join("; ");
+}
+
+/** Turns `detail` into one clause. A string is kept. A list is joined with commas. */
+function formatDetail(detail: unknown): string {
+  if (typeof detail === "string") return detail;
+
+  if (Array.isArray(detail)) return detail.join(", ");
+
+  return "";
+}
+
 /** The engine answered with a refusal, or did not answer at all. */
 export class ApiError extends Error {
   constructor(
@@ -299,7 +328,14 @@ export class Api {
       "application/json",
     );
     const text = await response.text();
-    const parsed = text ? (JSON.parse(text) as { data?: T; error?: string; detail?: unknown }) : {};
+    const parsed = text
+      ? (JSON.parse(text) as {
+          data?: T;
+          error?: string;
+          detail?: unknown;
+          details?: unknown;
+        })
+      : {};
 
     // A rejected deployment is a 422 that still carries its row; the caller
     // reports its validation errors rather than seeing an exception.
@@ -309,26 +345,28 @@ export class Api {
   }
 
   private async failure(response: Response): Promise<ApiError> {
-    const body = (await response.json().catch(() => ({}))) as { error?: string; detail?: unknown };
+    const body = (await response.json().catch(() => ({}))) as {
+      error?: string;
+      detail?: unknown;
+      details?: unknown;
+    };
 
     return this.refusal(response.status, body);
   }
 
-  private refusal(status: number, body: { error?: string; detail?: unknown }): ApiError {
+  private refusal(
+    status: number,
+    body: { error?: string; detail?: unknown; details?: unknown },
+  ): ApiError {
     if (status === 401) {
       return new ApiError(status, "engine rejected the token; run `puppi login`");
     }
 
-    const detail =
-      typeof body.detail === "string"
-        ? body.detail
-        : Array.isArray(body.detail)
-          ? body.detail.join(", ")
-          : "";
+    const extra = (status === 422 ? formatDetails(body.details) : "") || formatDetail(body.detail);
 
     return new ApiError(
       status,
-      `engine answered ${status} ${body.error ?? ""}${detail ? `: ${detail}` : ""}`.trim(),
+      `engine answered ${status} ${body.error ?? ""}${extra ? `: ${extra}` : ""}`.trim(),
     );
   }
 

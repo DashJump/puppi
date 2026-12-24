@@ -1,8 +1,15 @@
 {
   "name": "@puppi/adapter-hubspot",
-  "version": "0.1.1",
-  "description": "Source connector for the HubSpot CRM contacts API: bearer auth, cursor pages.",
-  "homepage": "https://github.com/DashJump/puppi",
+  "version": "0.2.0",
+  "description": "HubSpot connector for Puppi TypeScript data pipelines",
+  "keywords": [
+    "connector",
+    "data-pipelines",
+    "etl",
+    "hubspot",
+    "typescript"
+  ],
+  "homepage": "https://puppi.dev",
   "bugs": {
     "url": "https://github.com/DashJump/puppi/issues"
   },

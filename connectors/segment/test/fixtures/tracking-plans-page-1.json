@@ -1,0 +1,6 @@
+{
+  "data": {
+    "trackingPlans": [{ "id": "tp_1", "name": "Web", "type": "LIVE" }],
+    "pagination": { "current": "MA==", "next": "Mw==", "totalEntries": 2 }
+  }
+}

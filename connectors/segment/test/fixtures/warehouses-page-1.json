@@ -1,0 +1,6 @@
+{
+  "data": {
+    "warehouses": [{ "id": "wh_1", "enabled": true }],
+    "pagination": { "current": "MA==", "next": "Mw==", "totalEntries": 2 }
+  }
+}

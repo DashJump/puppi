@@ -1,0 +1,6 @@
+{
+  "data": {
+    "destinations": [{ "id": "dst_1", "name": "Amplitude", "sourceId": "src_1" }],
+    "pagination": { "current": "MA==", "next": "Mw==", "totalEntries": 2 }
+  }
+}

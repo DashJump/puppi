@@ -1012,7 +1012,7 @@ describe("puppi env", () => {
       "GET /environments",
       "POST /environments",
     ]);
-    expect(calls[1]?.body).toMatchObject({ name: "prod", executor: "hosted" });
+    expect(calls[1]?.body).toEqual({ name: "prod", executor: "hosted" });
     expect(stdout).toContain("environment prod created");
     expect(stderr).not.toContain("unsigned");
     expect(stderr).not.toContain("NOT SIGNED");
@@ -1047,6 +1047,8 @@ describe("puppi env", () => {
     expect(await main(["env", "--help"])).toBe(0);
     expect(stdout).toContain("[--executor hosted|remote]");
     expect(stdout).toContain("The CLI creates a hosted environment when --executor is omitted.");
+    expect(stdout).toContain("The engine assigns the storage prefix.");
+    expect(stdout).not.toContain("storage-prefix");
     expect(stdout).not.toContain("local|remote|hosted");
   });
 
