@@ -1,0 +1,133 @@
+[
+  {
+    "name": "password",
+    "config": {
+      "account": "xy12345.us-east-1",
+      "user": "loader",
+      "warehouse": "etl",
+      "database": "analytics",
+      "schema": "public",
+      "role": "transformer"
+    },
+    "secrets": { "password": "s3cret" },
+    "options": {
+      "account": "xy12345.us-east-1",
+      "username": "loader",
+      "warehouse": "etl",
+      "database": "analytics",
+      "schema": "public",
+      "role": "transformer",
+      "password": "s3cret",
+      "jsTreatIntegerAsBigInt": true
+    }
+  },
+  {
+    "name": "key pair",
+    "config": {
+      "account": "xy12345.us-east-1",
+      "user": "loader",
+      "warehouse": "etl",
+      "database": "analytics",
+      "role": "transformer"
+    },
+    "secrets": {
+      "private_key": "-----BEGIN PRIVATE KEY-----\nMIIB\n-----END PRIVATE KEY-----\n"
+    },
+    "options": {
+      "account": "xy12345.us-east-1",
+      "username": "loader",
+      "warehouse": "etl",
+      "database": "analytics",
+      "role": "transformer",
+      "authenticator": "SNOWFLAKE_JWT",
+      "privateKey": "-----BEGIN PRIVATE KEY-----\nMIIB\n-----END PRIVATE KEY-----\n",
+      "jsTreatIntegerAsBigInt": true
+    }
+  },
+  {
+    "name": "key pair ignores password",
+    "config": { "account": "xy12345", "user": "loader" },
+    "secrets": {
+      "private_key": "-----BEGIN PRIVATE KEY-----\nMIIB\n-----END PRIVATE KEY-----\n",
+      "password": "s3cret"
+    },
+    "options": {
+      "account": "xy12345",
+      "username": "loader",
+      "authenticator": "SNOWFLAKE_JWT",
+      "privateKey": "-----BEGIN PRIVATE KEY-----\nMIIB\n-----END PRIVATE KEY-----\n",
+      "jsTreatIntegerAsBigInt": true
+    }
+  },
+  {
+    "name": "required fields only",
+    "config": { "account": "xy12345", "user": "loader" },
+    "secrets": { "password": "s3cret" },
+    "options": {
+      "account": "xy12345",
+      "username": "loader",
+      "password": "s3cret",
+      "jsTreatIntegerAsBigInt": true
+    }
+  },
+  {
+    "name": "empty optional config",
+    "config": {
+      "account": "xy12345",
+      "user": "loader",
+      "warehouse": "",
+      "database": "",
+      "schema": "",
+      "role": "",
+      "password": "",
+      "private_key": ""
+    },
+    "secrets": { "password": "s3cret", "private_key": "  " },
+    "options": {
+      "account": "xy12345",
+      "username": "loader",
+      "password": "s3cret",
+      "jsTreatIntegerAsBigInt": true
+    }
+  },
+  {
+    "name": "password in config",
+    "config": { "account": "xy12345", "user": "loader", "password": "s3cret" },
+    "secrets": {},
+    "throw": "secret_refs.password"
+  },
+  {
+    "name": "private key in config",
+    "config": {
+      "account": "xy12345",
+      "user": "loader",
+      "private_key": "-----BEGIN PRIVATE KEY-----\nMIIB\n-----END PRIVATE KEY-----\n"
+    },
+    "secrets": {},
+    "throw": "secret_refs.private_key"
+  },
+  {
+    "name": "missing account",
+    "config": { "user": "loader" },
+    "secrets": { "password": "s3cret" },
+    "throw": "needs \"account\""
+  },
+  {
+    "name": "missing user",
+    "config": { "account": "xy12345" },
+    "secrets": { "password": "s3cret" },
+    "throw": "needs \"user\""
+  },
+  {
+    "name": "missing secret",
+    "config": { "account": "xy12345", "user": "loader" },
+    "secrets": {},
+    "throw": "needs \"private_key\" or \"password\""
+  },
+  {
+    "name": "blank secrets",
+    "config": { "account": "xy12345", "user": "loader" },
+    "secrets": { "password": "", "private_key": " \n " },
+    "throw": "needs \"private_key\" or \"password\""
+  }
+]
