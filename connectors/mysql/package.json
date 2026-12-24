@@ -3,11 +3,11 @@
   "version": "0.2.0",
   "description": "MySQL connector for Puppi TypeScript data pipelines",
   "keywords": [
-    "typescript",
+    "connector",
     "data-pipelines",
     "etl",
-    "connector",
-    "mysql"
+    "mysql",
+    "typescript"
   ],
   "homepage": "https://puppi.dev",
   "bugs": {

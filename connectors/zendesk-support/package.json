@@ -3,10 +3,10 @@
   "version": "0.1.2",
   "description": "Zendesk Support connector for Puppi TypeScript data pipelines",
   "keywords": [
-    "typescript",
+    "connector",
     "data-pipelines",
     "etl",
-    "connector",
+    "typescript",
     "zendesk-support"
   ],
   "homepage": "https://puppi.dev",

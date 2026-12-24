@@ -3,11 +3,11 @@
   "version": "0.1.2",
   "description": "Google Analytics connector for Puppi TypeScript data pipelines",
   "keywords": [
-    "typescript",
+    "connector",
     "data-pipelines",
     "etl",
-    "connector",
-    "google-analytics"
+    "google-analytics",
+    "typescript"
   ],
   "homepage": "https://puppi.dev",
   "bugs": {

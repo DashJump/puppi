@@ -3,11 +3,11 @@
   "version": "0.1.2",
   "description": "GitHub connector for Puppi TypeScript data pipelines",
   "keywords": [
-    "typescript",
+    "connector",
     "data-pipelines",
     "etl",
-    "connector",
-    "github"
+    "github",
+    "typescript"
   ],
   "homepage": "https://puppi.dev",
   "bugs": {

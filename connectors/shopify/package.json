@@ -3,11 +3,11 @@
   "version": "0.1.2",
   "description": "Shopify connector for Puppi TypeScript data pipelines",
   "keywords": [
-    "typescript",
+    "connector",
     "data-pipelines",
     "etl",
-    "connector",
-    "shopify"
+    "shopify",
+    "typescript"
   ],
   "homepage": "https://puppi.dev",
   "bugs": {

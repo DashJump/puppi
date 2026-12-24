@@ -3,10 +3,10 @@
   "version": "0.1.2",
   "description": "USGS connector for Puppi TypeScript data pipelines",
   "keywords": [
-    "typescript",
+    "connector",
     "data-pipelines",
     "etl",
-    "connector",
+    "typescript",
     "usgs"
   ],
   "homepage": "https://puppi.dev",

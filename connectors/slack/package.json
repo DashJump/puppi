@@ -3,11 +3,11 @@
   "version": "0.1.2",
   "description": "Slack connector for Puppi TypeScript data pipelines",
   "keywords": [
-    "typescript",
+    "connector",
     "data-pipelines",
     "etl",
-    "connector",
-    "slack"
+    "slack",
+    "typescript"
   ],
   "homepage": "https://puppi.dev",
   "bugs": {
