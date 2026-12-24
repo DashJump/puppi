@@ -1,0 +1,20 @@
+[
+  {
+    "id": "a",
+    "n": 7,
+    "big": 9007199254740991,
+    "f": 1.5,
+    "ok": true,
+    "tags": ["x"],
+    "nothing": null
+  },
+  {
+    "id": "b",
+    "n": 8,
+    "big": 2,
+    "f": 2,
+    "ok": false,
+    "tags": { "k": 1 },
+    "nothing": null
+  }
+]
