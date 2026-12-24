@@ -1,8 +1,15 @@
 {
   "name": "@puppi/executor-js",
   "version": "0.2.1",
-  "description": "The process the CLI spawns for puppi try and puppi worker start.",
-  "homepage": "https://github.com/DashJump/puppi",
+  "description": "Executor that runs Puppi TypeScript data pipelines for the CLI",
+  "keywords": [
+    "typescript",
+    "data-pipelines",
+    "etl",
+    "executor",
+    "puppi"
+  ],
+  "homepage": "https://puppi.dev",
   "bugs": {
     "url": "https://github.com/DashJump/puppi/issues"
   },

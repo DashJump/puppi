@@ -1,8 +1,15 @@
 {
   "name": "@puppi/adapter-chargebee",
   "version": "0.2.0",
-  "description": "Source connector for Chargebee Product Catalog 2.0: API key as HTTP basic username, offset pages of customers, subscriptions, invoices, and items.",
-  "homepage": "https://github.com/DashJump/puppi",
+  "description": "Chargebee connector for Puppi TypeScript data pipelines",
+  "keywords": [
+    "typescript",
+    "data-pipelines",
+    "etl",
+    "connector",
+    "chargebee"
+  ],
+  "homepage": "https://puppi.dev",
   "bugs": {
     "url": "https://github.com/DashJump/puppi/issues"
   },

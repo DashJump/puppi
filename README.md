@@ -2,7 +2,7 @@
 
 # Puppi
 
-Puppi runs TypeScript data pipelines that bring data from the tools you use into your app, and checks every result before it goes live. Your pipelines live in your repo, your AI agent can write them, and you ship them like the rest of your app. This repo holds the SDK, CLI, executor-js, adapters and connectors, under Apache-2.0.
+Puppi data pipelines: write data pipelines in TypeScript, keep them in your repo, and Puppi runs and watches them, checking every result before it goes live. Your AI agent can write them, and you ship them like the rest of your app. See [puppi.dev](https://puppi.dev). The SDK, CLI and connectors are Apache-2.0. This repo holds the SDK, CLI, executor-js, adapters and connectors.
 
 You need Node.js 26 or newer.
 

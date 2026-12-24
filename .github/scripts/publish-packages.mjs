@@ -27,7 +27,7 @@ import { join, relative, resolve, sep } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 const REPO_ROOT = fileURLToPath(new URL("../..", import.meta.url));
-const REPO_HOMEPAGE = "https://github.com/DashJump/puppi";
+const REPO_HOMEPAGE = "https://puppi.dev";
 const REPO_BUGS = "https://github.com/DashJump/puppi/issues";
 const REPO_GIT_URL = "git+https://github.com/DashJump/puppi.git";
 const REQUIRED_LICENSE = "Apache-2.0";

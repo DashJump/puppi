@@ -1,8 +1,15 @@
 {
   "name": "@puppi/adapter-frankfurter",
   "version": "0.1.2",
-  "description": "Source connector for Frankfurter (ECB reference exchange rates).",
-  "homepage": "https://github.com/DashJump/puppi",
+  "description": "Frankfurter connector for Puppi TypeScript data pipelines",
+  "keywords": [
+    "typescript",
+    "data-pipelines",
+    "etl",
+    "connector",
+    "frankfurter"
+  ],
+  "homepage": "https://puppi.dev",
   "bugs": {
     "url": "https://github.com/DashJump/puppi/issues"
   },

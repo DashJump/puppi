@@ -1,8 +1,15 @@
 {
   "name": "@puppi/adapter-zendesk-support",
   "version": "0.1.2",
-  "description": "Source connector for the Zendesk Support API: bearer auth, cursor pages.",
-  "homepage": "https://github.com/DashJump/puppi",
+  "description": "Zendesk Support connector for Puppi TypeScript data pipelines",
+  "keywords": [
+    "typescript",
+    "data-pipelines",
+    "etl",
+    "connector",
+    "zendesk-support"
+  ],
+  "homepage": "https://puppi.dev",
   "bugs": {
     "url": "https://github.com/DashJump/puppi/issues"
   },

@@ -1,8 +1,15 @@
 {
   "name": "@puppi/adapter-nager-date",
   "version": "0.2.1",
-  "description": "Source connector for Nager.Date public holidays.",
-  "homepage": "https://github.com/DashJump/puppi",
+  "description": "Nager.Date connector for Puppi TypeScript data pipelines",
+  "keywords": [
+    "typescript",
+    "data-pipelines",
+    "etl",
+    "connector",
+    "nager-date"
+  ],
+  "homepage": "https://puppi.dev",
   "bugs": {
     "url": "https://github.com/DashJump/puppi/issues"
   },

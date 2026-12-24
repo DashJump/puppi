@@ -1,8 +1,15 @@
 {
   "name": "@puppi/adapter-segment",
   "version": "0.2.0",
-  "description": "Source connector for the Segment Public API: bearer token, US or EU host, cursor pages of sources, destinations, warehouses, and tracking plans.",
-  "homepage": "https://github.com/DashJump/puppi",
+  "description": "Segment connector for Puppi TypeScript data pipelines",
+  "keywords": [
+    "typescript",
+    "data-pipelines",
+    "etl",
+    "connector",
+    "segment"
+  ],
+  "homepage": "https://puppi.dev",
   "bugs": {
     "url": "https://github.com/DashJump/puppi/issues"
   },

@@ -1,8 +1,15 @@
 {
   "name": "@puppi/adapter-intercom",
   "version": "0.1.2",
-  "description": "Source connector for the Intercom REST API: bearer access token, Intercom-Version header, list reads.",
-  "homepage": "https://github.com/DashJump/puppi",
+  "description": "Intercom connector for Puppi TypeScript data pipelines",
+  "keywords": [
+    "typescript",
+    "data-pipelines",
+    "etl",
+    "connector",
+    "intercom"
+  ],
+  "homepage": "https://puppi.dev",
   "bugs": {
     "url": "https://github.com/DashJump/puppi/issues"
   },

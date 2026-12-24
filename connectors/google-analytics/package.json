@@ -1,8 +1,15 @@
 {
   "name": "@puppi/adapter-google-analytics",
   "version": "0.1.2",
-  "description": "Source connector for the Google Analytics Data API: bearer access token, property metadata, and paged core reports.",
-  "homepage": "https://github.com/DashJump/puppi",
+  "description": "Google Analytics connector for Puppi TypeScript data pipelines",
+  "keywords": [
+    "typescript",
+    "data-pipelines",
+    "etl",
+    "connector",
+    "google-analytics"
+  ],
+  "homepage": "https://puppi.dev",
   "bugs": {
     "url": "https://github.com/DashJump/puppi/issues"
   },

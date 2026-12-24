@@ -1,8 +1,15 @@
 {
   "name": "@puppi/adapter-google-sheets",
   "version": "0.1.2",
-  "description": "Source connector for the Google Sheets API: bearer auth, read a range, append, overwrite, and clear rows.",
-  "homepage": "https://github.com/DashJump/puppi",
+  "description": "Google Sheets connector for Puppi TypeScript data pipelines",
+  "keywords": [
+    "typescript",
+    "data-pipelines",
+    "etl",
+    "connector",
+    "google-sheets"
+  ],
+  "homepage": "https://puppi.dev",
   "bugs": {
     "url": "https://github.com/DashJump/puppi/issues"
   },
