@@ -1,6 +1,6 @@
 {
   "name": "@puppi/adapter-snowflake",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Storage adapter for Snowflake. One materialization is one table.",
   "homepage": "https://puppi.dev",
   "bugs": {

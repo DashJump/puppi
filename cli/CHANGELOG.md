@@ -1,5 +1,11 @@
 # @puppi/cli
 
+## 0.4.1
+
+### Patch Changes
+
+- 879584b: `puppi build` and `puppi try` inline dynamic `import()` into one `bundle.js`. A connector SDK that loads modules with `import()` no longer asks rolldown for extra chunks.
+
 ## 0.4.0
 
 ### Minor Changes
