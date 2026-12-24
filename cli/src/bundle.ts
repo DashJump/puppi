@@ -63,7 +63,7 @@ export async function importConfig(configPath: string): Promise<unknown> {
     await build({
       input: config,
       platform: "node",
-      output: { file: outFile, format: "esm" },
+      output: { file: outFile, format: "esm", codeSplitting: false },
       plugins: [configModulePlugin(config)],
       write: true,
     });
@@ -105,7 +105,7 @@ export async function bundle(options: BundleOptions): Promise<BundleResult> {
   await build({
     input: COLLECT_ENTRY,
     platform: "node",
-    output: { file: outFile, format: "esm", sourcemap: true },
+    output: { file: outFile, format: "esm", sourcemap: true, codeSplitting: false },
     plugins: [
       configModulePlugin(config),
       {
