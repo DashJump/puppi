@@ -1,8 +1,15 @@
 {
   "name": "@puppi/adapter-pokeapi",
   "version": "0.1.2",
-  "description": "Source connector for PokeAPI v2.",
-  "homepage": "https://github.com/DashJump/puppi",
+  "description": "PokeAPI connector for Puppi TypeScript data pipelines",
+  "keywords": [
+    "connector",
+    "data-pipelines",
+    "etl",
+    "pokeapi",
+    "typescript"
+  ],
+  "homepage": "https://puppi.dev",
   "bugs": {
     "url": "https://github.com/DashJump/puppi/issues"
   },

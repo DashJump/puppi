@@ -1,8 +1,15 @@
 {
   "name": "@puppi/adapter-square",
   "version": "0.1.2",
-  "description": "Source connector for the Square API: bearer access token, Square-Version header, and cursor pages of locations, payments, customers, orders, and refunds.",
-  "homepage": "https://github.com/DashJump/puppi",
+  "description": "Square connector for Puppi TypeScript data pipelines",
+  "keywords": [
+    "connector",
+    "data-pipelines",
+    "etl",
+    "square",
+    "typescript"
+  ],
+  "homepage": "https://puppi.dev",
   "bugs": {
     "url": "https://github.com/DashJump/puppi/issues"
   },

@@ -1,8 +1,15 @@
 {
   "name": "@puppi/adapter-world-bank",
   "version": "0.1.2",
-  "description": "Source connector for the World Bank Indicators API.",
-  "homepage": "https://github.com/DashJump/puppi",
+  "description": "World Bank connector for Puppi TypeScript data pipelines",
+  "keywords": [
+    "connector",
+    "data-pipelines",
+    "etl",
+    "typescript",
+    "world-bank"
+  ],
+  "homepage": "https://puppi.dev",
   "bugs": {
     "url": "https://github.com/DashJump/puppi/issues"
   },
