@@ -787,7 +787,7 @@
         },
         "signing_key": {
           "type": "string",
-          "minLength": 1
+          "pattern": "^[0-9a-f]{64}$"
         }
       },
       "required": ["bundle_digest", "signature", "signing_key"],
@@ -810,7 +810,7 @@
         },
         "signing_key": {
           "type": "string",
-          "minLength": 1
+          "pattern": "^[0-9a-f]{64}$"
         }
       },
       "required": ["name", "storage_prefix", "signature", "signing_key"],
@@ -844,7 +844,7 @@
         },
         "signing_key": {
           "type": "string",
-          "minLength": 1
+          "pattern": "^[0-9a-f]{64}$"
         }
       },
       "required": ["name", "type", "config", "secret_refs", "mode", "signature", "signing_key"],

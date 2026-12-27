@@ -8,7 +8,7 @@ import { signingPayload, type SigningSubject } from "@puppi/sdk";
 import { describe, expect, it } from "vite-plus/test";
 
 import type { ExecutorInput } from "../src/protocol.js";
-import { admit, fingerprintOf, parseTrustedKeys, type TrustConfig } from "../src/worker/trust.js";
+import { admit, parseTrustedKeys, type TrustConfig } from "../src/worker/trust.js";
 
 const fixturePath = resolve(
   dirname(fileURLToPath(import.meta.url)),
@@ -108,7 +108,7 @@ describe("lease verification", () => {
     const accepted = admit(lease, config);
 
     expect(accepted.ok).toBe(true);
-    if (accepted.ok) expect(accepted.signingKey).toBe(fingerprintOf(key.id));
+    if (accepted.ok) expect(accepted.signingKey).toBe(config.trustedKeys[0]?.fingerprint);
 
     expect(admit({ ...lease, signatures: {} }, config)).toMatchObject({
       ok: false,
@@ -255,7 +255,7 @@ function signed(
   signature: string,
 ): Signed & Record<string, unknown> {
   const { kind: _kind, ...body } = subject;
-  return { ...body, signature, signing_key: fixture.public_key };
+  return { ...body, signature, signing_key: fixture.fingerprint };
 }
 
 function trust(id: string): TrustConfig {
@@ -337,5 +337,5 @@ function signSubject(
   );
   const { kind: _kind, ...body } = subject;
 
-  return { ...body, signature, signing_key: key.id };
+  return { ...body, signature, signing_key: parseTrustedKeys(key.id)[0]?.fingerprint };
 }

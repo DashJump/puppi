@@ -51,6 +51,7 @@ export interface Environment {
 
 export interface Binding {
   name: string;
+  from_environment_id?: string | null;
   config: Record<string, unknown>;
   secret_refs: Record<string, string>;
   mode: string;

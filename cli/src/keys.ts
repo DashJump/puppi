@@ -1,13 +1,6 @@
-/**
- * The client's Ed25519 signing key.
- *
- * `puppi keys create` writes the private seed, or reads `PUPPI_SIGNING_KEY`
- * when CI already has it, and prints the public key a worker trusts. Deploy,
- * env create and env bind sign with that key when one is configured. The
- * bytes are `signingPayload` from `@puppi/sdk`, the same function the worker
- * verifies, so the two sides cannot serialise a subject differently.
- */
+/** The CLI signs locally and sends the engine only the signature and public key fingerprint. */
 
+import { spawnSync } from "node:child_process";
 import {
   createHash,
   createPrivateKey,
@@ -16,8 +9,17 @@ import {
   sign,
   type KeyObject,
 } from "node:crypto";
-import { chmod, readFile, writeFile } from "node:fs/promises";
-import { resolve } from "node:path";
+import {
+  appendFile,
+  lstat,
+  mkdtemp,
+  readFile,
+  realpath,
+  rename,
+  rm,
+  writeFile,
+} from "node:fs/promises";
+import { basename, dirname, join, relative, resolve, sep } from "node:path";
 
 import { signingPayload, type SigningSubject } from "@puppi/sdk";
 
@@ -25,51 +27,31 @@ import { type Args, flag, has, UsageError } from "./args.js";
 import { type Command, type Outcome, done, helpBlock } from "./command.js";
 import { err, out } from "./print.js";
 
-/**
- * The CLI prints this for an unsigned row when the executor is neither
- * hosted nor remote. The command exits 0.
- */
 const UNSIGNED_WARNING =
   "NOT SIGNED. A worker with trusted keys will refuse this. " +
-  "Set PUPPI_SIGNING_KEY, --signing-key, PUPPI_SIGNING_KEY_FILE, or puppi-signing-key.";
+  "Set --signing-key, PUPPI_SIGNING_KEY_FILE, or puppi-signing-key.";
 
-/**
- * The CLI prints this for an unsigned row on a remote executor. A remote
- * worker checks signatures.
- */
 const REMOTE_UNSIGNED =
-  "A remote worker with trusted keys will refuse this unsigned row until you set PUPPI_SIGNING_KEY, --signing-key, PUPPI_SIGNING_KEY_FILE, or puppi-signing-key.";
-
-/**
- * Hosted workers do not check signatures. The CLI skips the unsigned warning
- * and the key comparison for a hosted executor.
- */
-export function skipsSignatureCheck(executor: string | undefined): executor is "hosted" {
-  return executor === "hosted";
-}
+  "A remote worker with trusted keys will refuse this unsigned row until you set --signing-key, PUPPI_SIGNING_KEY_FILE, or puppi-signing-key.";
 
 export function warnUnsigned(executor?: string): void {
-  if (skipsSignatureCheck(executor)) return;
+  if (executor === "hosted") return;
 
-  // The CLI prints this on stderr so `env create --json` and `env bind --json` stay JSON on stdout.
   err(executor === "remote" ? REMOTE_UNSIGNED : UNSIGNED_WARNING);
 }
 
-/** Where `puppi keys create` writes the seed when `--out` is not given. */
 export const SIGNING_KEY_FILE = "puppi-signing-key";
 
-/** PKCS#8 prefix for a 32-byte Ed25519 seed. */
+// Node expects DER headers, but the CLI encodes only the raw seed and public key.
 const PKCS8_PREFIX = Buffer.from("302e020100300506032b657004220420", "hex");
-
-/** SPKI prefix for a raw Ed25519 public key. The worker strips the same bytes. */
 const SPKI_PREFIX = Buffer.from("302a300506032b6570032100", "hex");
 
 export interface SigningKey {
-  /** `ed25519:<base64>` of the raw public key. This is what a worker trusts. */
+  /** The worker trusts the public key in `ed25519:<base64>` format. */
   id: string;
-  /** SHA-256 hex of the raw public key. The same digest a worker reports. */
+  /** The worker reports the SHA-256 digest of the raw public key in hex. */
   fingerprint: string;
-  /** `ed25519:<base64>` of the 32-byte seed. This is the file and the env var. */
+  /** The private seed uses the same text format as the public key. Never print it. */
   material: string;
   privateKey: KeyObject;
 }
@@ -79,7 +61,6 @@ export interface Signature {
   signing_key: string;
 }
 
-/** A new key. The seed never leaves `material`. */
 function createSigningKey(): SigningKey {
   const { privateKey } = generateKeyPairSync("ed25519");
   const pkcs8 = privateKey.export({ type: "pkcs8", format: "der" });
@@ -87,33 +68,26 @@ function createSigningKey(): SigningKey {
   return keyFromSeed(Buffer.from(pkcs8).subarray(pkcs8.length - 32));
 }
 
-/** Sign `subject`. The engine stores the result and does not check it. */
 export function signSubject(subject: SigningSubject, key: SigningKey): Signature {
   return {
     signature: sign(null, Buffer.from(signingPayload(subject)), key.privateKey).toString("base64"),
-    signing_key: key.id,
+    signing_key: key.fingerprint,
   };
 }
 
-/**
- * The key to sign with, or undefined when the user has not configured one.
- *
- * `PUPPI_SIGNING_KEY` wins, so CI does not pick up a file on the runner.
- * Then `--signing-key`, then `PUPPI_SIGNING_KEY_FILE`, then
- * `<dir>/puppi-signing-key` when that file exists. A path that was asked for
- * and is missing is an error. A default file that is absent means "do not sign".
- */
+export function resolveSigningKeyPath(dir: string, explicitPath?: string): string {
+  return resolve(
+    explicitPath ?? (process.env["PUPPI_SIGNING_KEY_FILE"]?.trim() || join(dir, SIGNING_KEY_FILE)),
+  );
+}
+
+/** Only a missing default file means the user hasn't configured a key. */
 export async function loadSigningKey(
   dir: string,
   explicitPath?: string,
 ): Promise<SigningKey | undefined> {
-  const inline = process.env["PUPPI_SIGNING_KEY"]?.trim();
-
-  if (inline) return parseSigningKey(inline, "PUPPI_SIGNING_KEY");
-
-  const fromEnv = process.env["PUPPI_SIGNING_KEY_FILE"]?.trim() || undefined;
-  const path = explicitPath ?? fromEnv ?? resolve(dir, SIGNING_KEY_FILE);
-  const optional = explicitPath === undefined && !fromEnv;
+  const path = resolveSigningKeyPath(dir, explicitPath);
+  const optional = explicitPath === undefined && !process.env["PUPPI_SIGNING_KEY_FILE"]?.trim();
 
   try {
     return parseSigningKey(await readFile(path, "utf8"), path);
@@ -129,58 +103,104 @@ export async function loadSigningKey(
 interface KeysResult {
   public_key: string;
   fingerprint: string;
-  path: string | null;
-  inline: boolean;
+  path: string;
 }
 
 async function keysCommand(args: Args, dir: string): Promise<Outcome<KeysResult>> {
   const [subcommand] = args.positional;
 
-  if (subcommand !== "create" || args.positional.length > 1) {
-    throw new UsageError(
-      "puppi keys create writes a signing key. `puppi keys create [--out <file>]`",
-    );
+  if (args.positional.length !== 1 || (subcommand !== "create" && subcommand !== "show")) {
+    throw new UsageError("puppi keys: expected create or show");
   }
-
-  const inline = process.env["PUPPI_SIGNING_KEY"]?.trim();
-  const key = inline ? parseSigningKey(inline, "PUPPI_SIGNING_KEY") : createSigningKey();
-  const destination = flag(args, "out") ?? (inline ? undefined : resolve(dir, SIGNING_KEY_FILE));
-
-  if (destination) await writeSigningKey(destination, key, args);
-
-  return done({
-    public_key: key.id,
-    fingerprint: key.fingerprint,
-    path: destination ?? null,
-    inline: Boolean(inline && !destination),
-  });
+  const create = subcommand === "create";
+  if (has(args, "out") && !flag(args, "out")) throw new UsageError("--out needs a file");
+  if (create ? has(args, "signing-key") : has(args, "out") || has(args, "force")) {
+    throw new UsageError("Use --out and --force with keys create, --signing-key with keys show.");
+  }
+  const explicitKeyPath = flag(args, "signing-key");
+  const path = create
+    ? resolve(flag(args, "out") ?? join(dir, SIGNING_KEY_FILE))
+    : resolveSigningKeyPath(dir, explicitKeyPath);
+  const key = create
+    ? await createSigningKeyFile(dir, path, has(args, "force"))
+    : await loadSigningKey(dir, explicitKeyPath);
+  if (!key)
+    throw new UsageError(
+      `No signing key at ${path}. Use --signing-key <file> or puppi keys create.`,
+    );
+  return done({ public_key: key.id, fingerprint: key.fingerprint, path });
 }
 
 function renderKeys(row: KeysResult): void {
   out(row.public_key);
 
-  if (row.path) err(`wrote ${row.path}`);
-  if (row.inline) err("read PUPPI_SIGNING_KEY");
-
+  err(`private key file ${row.path}`);
   err(`fingerprint ${row.fingerprint}`);
 }
 
-async function writeSigningKey(path: string, key: SigningKey, args: Args): Promise<void> {
-  const exists = await readFile(path, "utf8").then(
-    () => true,
-    (error: unknown) => {
-      if (isMissing(error)) return false;
-
-      throw error;
-    },
-  );
-
-  if (exists && !has(args, "force")) {
-    throw new UsageError(`${path} already exists. Pass --force to overwrite it.`);
+export async function ensureCredentialIgnoredByGit(dir: string, path: string): Promise<void> {
+  const parent = await realpath(dirname(path));
+  const name = basename(path);
+  if (name === ".gitignore" || /[\r\n]/.test(name)) throw new UsageError(`Cannot protect ${path}`);
+  const git = (...args: string[]) =>
+    spawnSync("git", ["--literal-pathspecs", ...args], {
+      cwd: parent,
+      encoding: "utf8",
+      env: { ...process.env, LC_ALL: "C" },
+    });
+  const repo = git("rev-parse", "--show-toplevel");
+  if (repo.status !== 0 && !repo.stderr?.includes("not a git repository"))
+    throw new UsageError(`Cannot check Git tracking for ${path}`);
+  const inside = repo.status === 0;
+  const rel = relative(await realpath(dir), parent);
+  if (!inside && (rel === ".." || rel.startsWith(`..${sep}`))) return;
+  if (inside) {
+    const tracked = git("ls-files", "--", name);
+    if (tracked.status !== 0) throw new UsageError(`Cannot check Git tracking for ${path}`);
+    if (tracked.stdout)
+      throw new UsageError(
+        `${path} is tracked by Git. Ignoring it won't remove it from history. Rotate any exposed credential.`,
+      );
   }
+  const ignore = join(parent, ".gitignore");
+  const info = await lstat(ignore).catch((error: unknown) => {
+    if (!isMissing(error)) throw error;
+  });
+  if (info && !info.isFile()) throw new UsageError(`Cannot update ${ignore}`);
+  const text = info ? await readFile(ignore, "utf8") : "";
+  const rule = "/" + name.replace(/[\\*?[\] ]/g, "\\$&");
+  const isIgnoredByGit = () =>
+    spawnSync("git", ["check-ignore", "-q", "--", name], { cwd: parent }).status === 0;
+  if (
+    !text.split(/\r?\n/).some((line) => line === rule || line === rule.slice(1)) ||
+    (inside && !isIgnoredByGit())
+  ) {
+    await appendFile(ignore, `${text && !text.endsWith("\n") ? "\n" : ""}${rule}\n`);
+  }
+  if (inside && !isIgnoredByGit()) throw new UsageError(`Git does not ignore ${path}`);
+}
 
-  await writeFile(path, `${key.material}\n`, { mode: 0o600 });
-  await chmod(path, 0o600);
+export async function createSigningKeyFile(
+  dir: string,
+  path: string,
+  force = false,
+): Promise<SigningKey> {
+  const existing = await lstat(path).catch((error: unknown) => {
+    if (!isMissing(error)) throw error;
+  });
+  if (existing && (!force || !existing.isFile()))
+    throw new UsageError(`${path} already exists. Pass --force to overwrite a regular file.`);
+  await ensureCredentialIgnoredByGit(dir, path);
+  const key = createSigningKey();
+  const temp = existing ? await mkdtemp(join(dirname(path), ".puppi-key-")) : undefined;
+  try {
+    const target = temp ? join(temp, "key") : path;
+    await writeFile(target, `${key.material}\n`, { mode: 0o600, flag: "wx" });
+    if (temp) await rename(target, path);
+  } finally {
+    if (temp) await rm(temp, { recursive: true, force: true });
+  }
+  return key;
 }
 
 function parseSigningKey(text: string, source: string): SigningKey {
@@ -203,7 +223,7 @@ function parseSigningKey(text: string, source: string): SigningKey {
     throw new Error(`${source} is not base64`);
   }
 
-  if (seed.length !== 32) {
+  if (seed.length !== 32 || seed.toString("base64") !== material.slice("ed25519:".length)) {
     throw new Error(`${source} must be a 32-byte Ed25519 seed`);
   }
 
@@ -237,14 +257,16 @@ function isMissing(error: unknown): boolean {
 
 export const keys: Command<KeysResult> = {
   name: "keys",
+  offline: true,
   help: [
     helpBlock(230, [
       "  puppi keys create                    an Ed25519 key. Prints the public key.",
-      "                                       [--out <file>] [--force]. Or reads PUPPI_SIGNING_KEY.",
+      "                                       [--out <file>] [--force]",
+      "  puppi keys show [--signing-key <file>]  print the public key, fingerprint and private key path",
     ]),
     helpBlock(240, [""]),
   ],
-  flags: [{ name: "out", valued: true }, { name: "force" }],
+  flags: [{ name: "out", valued: true }, { name: "force" }, { name: "signing-key", valued: true }],
   run: (ctx) => keysCommand(ctx.args, ctx.dir),
   render: renderKeys,
 };

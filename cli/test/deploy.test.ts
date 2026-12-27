@@ -37,7 +37,6 @@ let printed: { stream: "stdout" | "stderr"; text: string }[];
 
 beforeEach(async () => {
   printed = [];
-  delete process.env["PUPPI_SIGNING_KEY"];
   delete process.env["PUPPI_SIGNING_KEY_FILE"];
 
   const record =
@@ -55,7 +54,6 @@ beforeEach(async () => {
 afterEach(async () => {
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
-  delete process.env["PUPPI_SIGNING_KEY"];
   delete process.env["PUPPI_SIGNING_KEY_FILE"];
   await removeProjectFixture(fixture);
 });

@@ -73,6 +73,7 @@ let scratch: string | undefined;
 
 afterEach(async () => {
   vi.unstubAllGlobals();
+  vi.unstubAllEnvs();
   delete process.env["PUPPI_WORKER_TOKEN"];
 
   for (const child of children.splice(0)) {
@@ -150,6 +151,7 @@ describe("a project-local adapter", () => {
     const engine = await fakeEngine(bundle);
 
     process.env["PUPPI_WORKER_TOKEN"] = "pwt_test";
+    vi.stubEnv("PUPPI_VERIFY_SIGNATURES", "off");
     const pending = main([
       "worker",
       "start",
