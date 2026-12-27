@@ -4,7 +4,7 @@
  */
 
 import { createPublicKey, verify, type KeyObject } from "node:crypto";
-import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -13,7 +13,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test"
 
 import type { Deployment } from "../src/api.js";
 import { main } from "../src/index.js";
-import { loadSigningKey, type SigningKey } from "../src/keys.js";
+import { loadSigningKey, signSubject, type SigningKey } from "../src/keys.js";
 import { type EngineCall, stubAnswers } from "./support/engine.js";
 import { copyProjectFixture, removeProjectFixture } from "./support/project-fixture.js";
 import { SIGNING_KEY } from "./support/signing-key.js";
@@ -22,7 +22,7 @@ import { SIGNING_KEY } from "./support/signing-key.js";
 const SERVER_PREFIX = "p9f3c1a0b7e24d6c8a1f05e9b3d7c2a4e6b8d0f1a3c5e7b9d1f3a5c7e9b1d3f5";
 
 const REMOTE_UNSIGNED =
-  "A remote worker with trusted keys will refuse this unsigned row until you set PUPPI_SIGNING_KEY, --signing-key, PUPPI_SIGNING_KEY_FILE, or puppi-signing-key.";
+  "A remote worker with trusted keys will refuse this unsigned row until you set --signing-key, PUPPI_SIGNING_KEY_FILE, or puppi-signing-key.";
 
 const ready: Deployment = {
   id: "d1",
@@ -86,10 +86,10 @@ function verifies(
 }
 
 async function useKey(): Promise<SigningKey> {
-  process.env["PUPPI_SIGNING_KEY"] = SIGNING_KEY;
+  await writeFile(join(dir, "puppi-signing-key"), SIGNING_KEY);
   const key = await loadSigningKey(dir);
 
-  if (!key) throw new Error("PUPPI_SIGNING_KEY was not read");
+  if (!key) throw new Error("key file was not read");
 
   return key;
 }
@@ -99,7 +99,6 @@ beforeEach(async () => {
   stdout = "";
   stderr = "";
   dir = await mkdtemp(join(tmpdir(), "puppi-env-create-"));
-  delete process.env["PUPPI_SIGNING_KEY"];
   delete process.env["PUPPI_SIGNING_KEY_FILE"];
   delete process.env["PUPPI_ENV"];
   vi.spyOn(process.stdout, "write").mockImplementation((chunk) => {
@@ -115,7 +114,6 @@ beforeEach(async () => {
 afterEach(async () => {
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
-  delete process.env["PUPPI_SIGNING_KEY"];
   delete process.env["PUPPI_SIGNING_KEY_FILE"];
   delete process.env["PUPPI_ENV"];
   await rm(dir, { recursive: true, force: true });
@@ -124,7 +122,7 @@ afterEach(async () => {
 describe("puppi env create", () => {
   it("sends no prefix and signs the prefix from the 201", async () => {
     const key = await useKey();
-    const signed = environment({ signature: "stored", signing_key: key.id });
+    const signed = environment({ signature: "stored", signing_key: key.fingerprint });
 
     stubAnswers(
       {
@@ -149,7 +147,7 @@ describe("puppi env create", () => {
     expect(calls.filter((call) => call.method === "PUT").map((call) => call.path)).toEqual([
       "/environments/hello-world/signature",
     ]);
-    expect(put?.body).toMatchObject({ signing_key: key.id });
+    expect(put?.body).toMatchObject({ signing_key: key.fingerprint });
 
     const signature = (put?.body as { signature?: string } | undefined)?.signature ?? "";
 
@@ -157,7 +155,7 @@ describe("puppi env create", () => {
     expect(verifies(signature, key, "hello_world", "hello-world")).toBe(false);
     expect(verifies(signature, key, "hello-world", "hello-world")).toBe(false);
     expect(stdout).toContain(`environment hello-world created (storage prefix ${SERVER_PREFIX})`);
-    expect(stdout).toContain(`signed by ${key.id}`);
+    expect(stdout).toContain(`signed by ${key.fingerprint}`);
   });
 
   it("keeps --json as the environment object, including the stored signature", async () => {
@@ -173,7 +171,7 @@ describe("puppi env create", () => {
             data: environment({
               executor: "hosted",
               signature: "stored",
-              signing_key: key.id,
+              signing_key: key.fingerprint,
             }),
           },
         },
@@ -197,7 +195,7 @@ describe("puppi env create", () => {
       storage_prefix: SERVER_PREFIX,
       existed: false,
       updated: false,
-      signing_key: key.id,
+      signing_key: key.fingerprint,
       signature: "stored",
     });
     expect(stdout.trim().startsWith("{")).toBe(true);
@@ -255,15 +253,19 @@ describe("puppi env create", () => {
     expect(stderr).toContain(REMOTE_UNSIGNED);
   });
 
-  it("does not replace a signature when the name already exists", async () => {
+  it("does not replace a current signature", async () => {
     const key = await useKey();
+    const signed = signSubject(
+      { kind: "environment", name: "hello-world", storage_prefix: SERVER_PREFIX },
+      key,
+    );
 
     stubAnswers(
       {
         "GET /environments": {
           status: 200,
           body: {
-            data: [environment({ signature: "kept", signing_key: key.id })],
+            data: [environment({ ...signed })],
           },
         },
       },
@@ -433,6 +435,7 @@ describe("the first puppi deploy of default", () => {
 
   it("creates default without a prefix and signs that prefix before deploy", async () => {
     const key = await useKey();
+    await writeFile(join(fixture, "puppi-signing-key"), key.material);
 
     vi.stubGlobal("fetch", async (input: string | URL, request?: RequestInit) => {
       const method = request?.method ?? "GET";
@@ -467,7 +470,7 @@ describe("the first puppi deploy of default", () => {
             name: "default",
             executor: "hosted",
             signature: "stored",
-            signing_key: key.id,
+            signing_key: key.fingerprint,
           }),
         });
       }
@@ -503,7 +506,7 @@ describe("the first puppi deploy of default", () => {
 
     const signature = (put?.body as { signature?: string } | undefined)?.signature ?? "";
 
-    expect((put?.body as { signing_key?: string } | undefined)?.signing_key).toBe(key.id);
+    expect((put?.body as { signing_key?: string } | undefined)?.signing_key).toBe(key.fingerprint);
     expect(verifies(signature, key, SERVER_PREFIX, "default")).toBe(true);
     expect(verifies(signature, key, "default", "default")).toBe(false);
     expect(stdout).toContain(`storage prefix ${SERVER_PREFIX}`);

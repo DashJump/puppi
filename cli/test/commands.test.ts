@@ -94,7 +94,6 @@ beforeEach(() => {
   calls = [];
   stdout = "";
   stderr = "";
-  delete process.env["PUPPI_SIGNING_KEY"];
   delete process.env["PUPPI_SIGNING_KEY_FILE"];
   vi.spyOn(process.stdout, "write").mockImplementation((chunk) => {
     stdout += String(chunk);

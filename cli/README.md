@@ -32,7 +32,13 @@ puppi run --wait --env prod
 puppi status --env prod
 ```
 
-`puppi env create` creates a hosted environment. The engine assigns the storage prefix. Pass `--executor remote` for a worker pool you run. When a signing key is configured, the CLI signs `{kind, name, storage_prefix}` with that prefix and PUTs `/api/v1/environments/<name>/signature` before the first deploy.
+`puppi env create` creates a hosted environment by default. The engine assigns the storage prefix. Pass `--executor remote` for a worker pool you run.
+
+With a signing key configured, `puppi env create` signs a new environment. Run `puppi env sign --env prod` to sign an existing environment or refresh its signature after changing keys. The CLI signs the environment name and storage prefix without changing where it runs.
+
+Run `puppi worker setup --env prod` in the pipeline folder to prepare a strict Docker worker. Review the environment and bindings before signing. Copy only `compose.yaml` and `worker-token` to the worker. After `puppi worker list --env prod` shows the worker and its trusted fingerprint, run setup again with the same worker name to confirm a move from hosted to remote.
+
+`puppi keys create` generates a private key and adds its path to `.gitignore` in the pipeline folder. `puppi keys show` prints the public key, fingerprint and private key path. The CLI looks for `--signing-key <file>`, then `PUPPI_SIGNING_KEY_FILE`, then `puppi-signing-key` in the pipeline folder. In CI, mount the private key as a secret file and set `PUPPI_SIGNING_KEY_FILE` to its path.
 
 `puppi doctor` checks that the engine answers, the token is accepted, and this project's SDK matches the engine.
 
@@ -72,7 +78,7 @@ puppi deploy --env prod --allow-contract-change core/customer
 
 ## Environments
 
-`puppi env list` and `puppi env create <name>` do not read `--env`. `show`, `bind`, `unbind`, `secret`, `pause`, and `resume` need `--env` or `PUPPI_ENV`.
+`puppi env list` and `puppi env create <name>` do not read `--env`. `sign`, `show`, `bind`, `unbind`, `secret`, `pause`, and `resume` need `--env` or `PUPPI_ENV`.
 
 ```bash
 puppi env list

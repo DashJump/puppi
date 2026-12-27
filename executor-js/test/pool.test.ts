@@ -28,7 +28,10 @@ const here = dirname(fileURLToPath(import.meta.url));
 const entry = resolve(here, "../dist/worker/pool.js");
 const workerToken = "super-secret-worker-token";
 const sentinel = "ada@example.com";
-const image = "ghcr.io/example/puppi-worker:0.4";
+const image = "ghcr.io/example/puppi-worker:0.5";
+const PREFIX = "puppi_prod_0123456789";
+const TABLE = "source_orders__a12bcdef_98765432_e1";
+const REF = `${PREFIX}.${TABLE}`;
 
 type Frame = Record<string, unknown>;
 type Gate = "open" | "forbidden" | "unauthorized";
@@ -82,31 +85,87 @@ describe("pool worker", () => {
     expect(record(completes(pool, "attempt-1")[0]?.["result"])["event"]).toBe("result");
   }, 15_000);
 
-  it("drop-tables reports the drop and removes its scratch directory", async () => {
-    const pool = await start();
-    const digest = publish(pool, "claim-1", bundle(`await ctx.emit([{ id: 1 }]);`));
-    const ref = "kept.nowhere";
+  it.each([PREFIX, "puppi_0123456789"])(
+    "drops a signed batch under %s and removes scratch",
+    async (prefix) => {
+      const key = keyPair();
+      const pool = await start({ trustedKeys: key.id });
+      const digest = publish(pool, "claim-1", bundle(`await ctx.emit([{ id: 1 }]);`));
+      const refs = [`${prefix}.${TABLE}`, `${prefix}.other__12345678_abcdef01_e2`];
+      const frame = dropTables("attempt-1", digest, "claim-1", pool.root, refs);
+      frame["signatures"] = {
+        ...record(signedLease(pool, digest, key)["signatures"]),
+        environment: signedSubject(
+          { kind: "environment", name: "prod", storage_prefix: prefix },
+          key,
+        ),
+      };
 
-    pool.send(dropTables("attempt-1", digest, "claim-1", pool.root, [ref]));
-    await pool.until("dropped", () => completes(pool, "attempt-1").length === 1);
-    await pool.until("scratch gone", () => scratchChildren(pool.root).length === 0);
+      pool.send(frame);
+      await pool.until("dropped", () => completes(pool, "attempt-1").length === 1);
+      await pool.until("scratch gone", () => scratchChildren(pool.root).length === 0);
 
-    expect(completes(pool, "attempt-1")[0]).toMatchObject({
-      message: "complete",
-      attempt_id: "attempt-1",
-      fence: 1,
-      last_seq: 0,
-      result: { message: "dropped", dropped: [ref], failed: [] },
+      expect(completes(pool, "attempt-1")[0]).toMatchObject({
+        message: "complete",
+        attempt_id: "attempt-1",
+        fence: 1,
+        last_seq: 0,
+        result: { message: "dropped", dropped: refs, failed: [] },
+      });
+      expect(pool.downloads()).toBe(1);
+    },
+    15_000,
+  );
+
+  it.each([
+    ["another schema", "public.customers"],
+    ["another environment", `puppi_staging_9876543210.${TABLE}`],
+    ["an ordinary table in the same schema", `${PREFIX}.customers`],
+  ])("a signed drop with %s in second place drops nothing", async (_name, outside) => {
+    const key = keyPair();
+    const pool = await start({ residency: "strict", trustedKeys: key.id });
+    const digest = digestOf(Buffer.from("drop"));
+    const frame = dropTables("attempt-1", digest, "claim-1", pool.root, [REF, outside]);
+    frame["signatures"] = {
+      ...record(signedLease(pool, digest, key)["signatures"]),
+      environment: signedSubject(
+        { kind: "environment", name: "prod", storage_prefix: PREFIX },
+        key,
+      ),
+    };
+
+    pool.send(frame);
+    await pool.until("refused", () => completes(pool, "attempt-1").length === 1);
+
+    expect(completes(pool, "attempt-1")[0]?.["result"]).toMatchObject({
+      event: "error",
+      class: "terminal",
+      message: expect.stringContaining(outside),
     });
-    expect(pool.downloads()).toBe(1);
-  }, 15_000);
+    expect(pool.downloads()).toBe(0);
+  });
+
+  it("a worker that does not check signatures still refuses to drop another schema", async () => {
+    const pool = await start();
+    const digest = digestOf(Buffer.from("drop"));
+
+    pool.send(dropTables("attempt-1", digest, "claim-1", pool.root, [REF, `public.${TABLE}`]));
+    await pool.until("refused", () => completes(pool, "attempt-1").length === 1);
+
+    expect(completes(pool, "attempt-1")[0]?.["result"]).toEqual({
+      event: "error",
+      class: "terminal",
+      message: `public.${TABLE} is not a Puppi table in this environment`,
+    });
+    expect(pool.downloads()).toBe(0);
+  });
 
   it("a cancel during a drop-tables download does not spawn, and the slot can be used again", async () => {
     const pool = await start({ slots: 1, holdBundle: true });
     const digest = publish(pool, "claim-1", bundle(`await ctx.emit([{ id: 1 }]);`));
     const next = publish(pool, "claim-2", bundle(`ctx.log("again"); await ctx.emit([{ id: 1 }]);`));
 
-    pool.send(dropTables("attempt-1", digest, "claim-1", pool.root, ["kept.one"]));
+    pool.send(dropTables("attempt-1", digest, "claim-1", pool.root, [REF]));
     await pool.until("downloading", () => pool.bundleArrivals() >= 1);
     pool.send({ message: "cancel", attempt_id: "attempt-1", fence: 1, reason: "stopped" });
     pool.releaseBundle();
@@ -121,7 +180,7 @@ describe("pool worker", () => {
   it("a drop-tables frame without a bundle digest does not download", async () => {
     const pool = await start();
 
-    pool.send(dropTables("attempt-1", "not-a-digest", "claim-1", pool.root, ["kept.one"]));
+    pool.send(dropTables("attempt-1", "not-a-digest", "claim-1", pool.root, [REF]));
     await pool.until("failed", () => completes(pool, "attempt-1").length === 1);
 
     expect(completes(pool, "attempt-1")[0]?.["result"]).toEqual({
@@ -138,7 +197,7 @@ describe("pool worker", () => {
     const unlock = lockScratchParents(pool.root);
 
     try {
-      pool.send(dropTables("attempt-1", digest, "claim-1", pool.root, ["kept.one"]));
+      pool.send(dropTables("attempt-1", digest, "claim-1", pool.root, [REF]));
       await pool.until(
         "scratch create failed",
         () =>
@@ -184,7 +243,7 @@ describe("pool worker", () => {
     ]);
     expect(pool.headers()).toMatchObject({
       authorization: `Bearer ${workerToken}`,
-      "x-puppi-worker-version": "0.4",
+      "x-puppi-worker-version": "0.5",
       "x-puppi-residency": "standard",
       "x-puppi-worker-id": "droplet-1",
     });
@@ -928,6 +987,27 @@ describe("pool worker", () => {
     expect(pool.exitCode()).toBe(1);
   });
 
+  it("a standard worker without trusted keys refuses to start unless checking is off", async () => {
+    const pool = await start({ verifySignatures: "default", waitForReady: false });
+
+    await pool.until("exited", () => pool.exitCode() !== null);
+    expect(pool.stderr()).toContain("PUPPI_TRUSTED_KEYS is required");
+    expect(pool.stderr()).toContain("PUPPI_VERIFY_SIGNATURES=off");
+    expect(pool.exitCode()).toBe(1);
+  });
+
+  it("trusted keys with checking off refuse to start", async () => {
+    const pool = await start({
+      trustedKeys: keyPair().id,
+      verifySignatures: "off",
+      waitForReady: false,
+    });
+
+    await pool.until("exited", () => pool.exitCode() !== null);
+    expect(pool.stderr()).toContain("cannot be combined");
+    expect(pool.exitCode()).toBe(1);
+  });
+
   it("a second trusted key verifies during a rotation", async () => {
     const current = keyPair();
     const next = keyPair();
@@ -1254,7 +1334,7 @@ function signedSubject(subject: SigningSubject, key: SigningKey): Frame {
   );
   const { kind: _kind, ...body } = subject;
 
-  return { ...body, signature, signing_key: key.id };
+  return { ...body, signature, signing_key: key.fingerprint };
 }
 
 function signedLease(
@@ -1334,7 +1414,12 @@ function secretEnv(root: string, options: StartOptions): Record<string, string> 
 }
 
 function trustedEnv(options: StartOptions): Record<string, string> {
-  return options.trustedKeys ? { PUPPI_TRUSTED_KEYS: options.trustedKeys } : {};
+  const verify = options.verifySignatures ?? (options.trustedKeys ? "default" : "off");
+
+  return {
+    ...(verify === "off" ? { PUPPI_VERIFY_SIGNATURES: "off" } : {}),
+    ...(options.trustedKeys ? { PUPPI_TRUSTED_KEYS: options.trustedKeys } : {}),
+  };
 }
 
 function termCount(pidFile: string, termFile: string): string {
@@ -1510,6 +1595,8 @@ interface StartOptions {
   holdCheckpoint?: boolean;
   secretFiles?: Record<string, string>;
   trustedKeys?: string;
+  /** Use `default` to exercise startup without the test harness opting out of verification. */
+  verifySignatures?: "default" | "off";
   prepare?: (root: string) => void;
 }
 

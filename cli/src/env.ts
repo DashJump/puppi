@@ -1,10 +1,3 @@
-/**
- * `puppi env`: the three writes that make an environment usable — create it,
- * bind each declared connection to how it is reached here, and put the
- * secrets a binding must not carry. Values go in and never come back,
- * so `secret` prints a version, not a value.
- */
-
 import { resolve } from "node:path";
 
 import { canonicalJson } from "@puppi/sdk";
@@ -23,13 +16,7 @@ import {
 import { type Args, every, flag, has, UsageError } from "./args.js";
 import { importConfig } from "./bundle.js";
 import { type Command, type Outcome, done, helpBlock, requireApi } from "./command.js";
-import {
-  loadSigningKey,
-  signSubject,
-  skipsSignatureCheck,
-  warnUnsigned,
-  type SigningKey,
-} from "./keys.js";
+import { loadSigningKey, signSubject, warnUnsigned, type SigningKey } from "./keys.js";
 import { note, out, table } from "./print.js";
 import { declaredConnections, CONFIG_FILE, pathExists } from "./project.js";
 import { suggest } from "./suggest.js";
@@ -84,6 +71,7 @@ interface EnvWebhookTest {
 
 type EnvResult =
   | Environment[]
+  | { signed: true; name: string; signing_key: string }
   | EnvShowResult
   | EnvCreateResult
   | EnvScheduleResult
@@ -110,8 +98,22 @@ async function envCommand(
     case "create":
       return create(api, rest[0] ?? environment, args, dir);
 
+    case "sign": {
+      if (rest.length || has(args, "executor")) {
+        throw new UsageError("use puppi env sign --env <name> to sign without changing placement");
+      }
+      const name = required(environment);
+      const key = await loadSigningKey(dir, flag(args, "signing-key"));
+      if (!key)
+        throw new UsageError("puppi env sign needs a signing key. Run puppi keys create first.");
+
+      const stored = await api.get<Environment>(envPath(name));
+      await signEnvironment(api, stored, key);
+      return done({ signed: true, name, signing_key: key.fingerprint });
+    }
+
     case "show":
-      return show(api, required(environment));
+      return getEnvironmentDetails(api, required(environment));
 
     case "bind":
       return bind(api, required(environment), rest[0], args, dir);
@@ -135,7 +137,7 @@ async function envCommand(
       const meant = subcommand ? suggest(subcommand, ENV_COMMANDS) : undefined;
 
       throw new UsageError(
-        `puppi env: expected list, create, show, bind, unbind, secret, webhook, pause or resume, got ${subcommand ?? "nothing"}` +
+        `puppi env: expected list, create, sign, show, bind, unbind, secret, webhook, pause or resume, got ${subcommand ?? "nothing"}` +
           (meant ? `. did you mean \`puppi env ${meant}\`?` : ""),
       );
     }
@@ -145,6 +147,7 @@ async function envCommand(
 const ENV_COMMANDS = [
   "list",
   "create",
+  "sign",
   "show",
   "bind",
   "unbind",
@@ -217,30 +220,27 @@ export async function ensureDefaultEnvironment(
   return { environment, existed: false };
 }
 
-/**
- * The CLI creates the environment, or returns the row that is already there.
- * It moves that row when `executor` is hosted or remote and the stored value
- * differs. A new environment is hosted when `executor` is omitted.
- *
- * Create sends `name`, `executor`, and `kind`. The engine assigns
- * `storage_prefix`. When a signing key is configured, the CLI signs
- * `{kind, name, storage_prefix}` with that prefix and PUTs
- * `/environments/:name/signature` before returning. An existing name keeps
- * the signature it has.
- */
+// Changing placement must preserve the existing signature.
 async function ensureEnvironment(
   api: Api,
   name: string,
   options: {
     executor?: string | undefined;
     kind?: string | undefined;
-    /** Signs a new environment. An existing one keeps the signature it has. */
     signingKey?: SigningKey | undefined;
   } = {},
 ): Promise<{ environment: Environment; existed: boolean; updated: boolean }> {
   const existing = (await api.get<Environment[]>("/environments")).find((env) => env.name === name);
 
   if (existing) {
+    if (
+      options.executor === "remote" &&
+      options.signingKey &&
+      existing.signing_key !== options.signingKey.fingerprint
+    ) {
+      throw new UsageError(`Sign this environment first with puppi env sign --env ${name}`);
+    }
+
     if (isPlacement(options.executor) && existing.executor !== options.executor) {
       const environment = await api.post<Environment>(envPath(name, "/placement"), {
         executor: options.executor,
@@ -266,18 +266,30 @@ async function ensureEnvironment(
     ...(options.kind ? { kind: options.kind } : {}),
   });
 
-  if (!options.signingKey) return { environment: created, existed: false, updated: false };
-
-  // The signed prefix is `created.storage_prefix` from the create response.
-  const environment = await api.put<Environment>(
-    envPath(name, "/signature"),
-    signSubject(
-      { kind: "environment", name, storage_prefix: created.storage_prefix },
-      options.signingKey,
-    ),
-  );
+  const environment = options.signingKey
+    ? await signEnvironment(api, created, options.signingKey)
+    : created;
 
   return { environment, existed: false, updated: false };
+}
+
+export async function signEnvironment(
+  api: Api,
+  environment: Environment,
+  signingKey: SigningKey,
+): Promise<Environment> {
+  const { name, storage_prefix } = environment;
+  const signed = signSubject({ kind: "environment", name, storage_prefix }, signingKey);
+
+  // Ed25519 is deterministic, so a matching signature needs no refresh.
+  if (
+    environment.signature === signed.signature &&
+    environment.signing_key === signed.signing_key
+  ) {
+    return environment;
+  }
+
+  return api.put<Environment>(envPath(name, "/signature"), signed);
 }
 
 function missingCreate(name: string | undefined, executor: string | undefined): string | undefined {
@@ -310,20 +322,6 @@ async function create(
 
   const signingKey = await loadSigningKey(dir, flag(args, "signing-key"));
 
-  // The CLI compares the signing key before this write. Moving an environment
-  // onto an executor that checks signatures does not re-sign the existing row.
-  if (executor !== undefined && !skipsSignatureCheck(executor) && signingKey) {
-    const stored = (await api.get<Environment[]>("/environments")).find((env) => env.name === name);
-
-    if (stored && stored.signing_key !== signingKey.id) {
-      throw new UsageError(
-        `environment ${stored.name} is not signed by ${signingKey.id}. ` +
-          "A worker that requires signatures will refuse it. " +
-          "puppi env create signs a new environment; this one already exists.",
-      );
-    }
-  }
-
   const { environment, existed, updated } = await ensureEnvironment(api, name, {
     ...(isPlacement(executor) ? { executor } : {}),
     kind: flag(args, "kind"),
@@ -354,8 +352,10 @@ function bindingsTable(bindings: Binding[], options?: { signingKey?: boolean }):
   );
 }
 
-/** The environment's own bindings and secrets, which is what a deployment needs to exist. */
-async function show(api: Api, environment: string): Promise<Outcome<EnvShowResult>> {
+export async function getEnvironmentDetails(
+  api: Api,
+  environment: string,
+): Promise<Outcome<EnvShowResult>> {
   const [env, bindings, secrets] = await Promise.all([
     api.get<Environment>(envPath(environment)),
     api.get<Binding[]>(envPath(environment, "/bindings")),
@@ -420,7 +420,7 @@ async function bind(
   const mode = flag(args, "mode") ?? "live";
   const signingKey = await loadSigningKey(dir, flag(args, "signing-key"));
   const flagged = flag(args, "type");
-  const fromConfig = signingKey ? await declaredType(dir, name) : undefined;
+  const fromConfig = signingKey ? await declaredConnectionType(dir, name) : undefined;
 
   if (signingKey && flagged && fromConfig && flagged !== fromConfig) {
     throw new UsageError(
@@ -596,12 +596,11 @@ function parseConfig(raw: string | undefined): Record<string, unknown> {
   }
 }
 
-/**
- * The connection's declared type, or undefined when this directory does not
- * declare it. The engine rebuilds the signed subject from the deployment
- * manifest (`get_in(declared, [name, "type"]) || ""`), which is this declaration.
- */
-async function declaredType(dir: string, name: string): Promise<string | undefined> {
+// The worker verifies the binding against the connection type in the deployed manifest.
+export async function declaredConnectionType(
+  dir: string,
+  name: string,
+): Promise<string | undefined> {
   const configPath = resolve(dir, CONFIG_FILE);
 
   if (!(await pathExists(configPath))) return undefined;
@@ -716,7 +715,9 @@ export const env: Command<EnvResult> = {
       "  puppi env show                       one environment's bindings and secrets",
       `  puppi env create <name>              [${EXECUTOR_USAGE}]`,
       "                                       The CLI creates a hosted environment when --executor is omitted.",
+      "                                       An existing environment keeps its placement unless you set --executor.",
       "                                       The engine assigns the storage prefix. [--kind preview]",
+      "  puppi env sign --env <name>          sign or re-sign an existing environment without moving it",
     ]),
     helpBlock(210, [
       "  puppi env bind <connection>          --config '<json>' [--secret-ref f=name] [--mode live]",
@@ -774,8 +775,13 @@ function renderEnv(data: EnvResult): void {
   if ("existed" in data && typeof data.existed === "boolean") {
     note(environmentLine(data, data.existed, data.updated));
 
-    if (!data.existed && data.signing_key) note(`signed by ${data.signing_key}`);
+    if (data.signing_key) note(`signed by ${data.signing_key}`);
 
+    return;
+  }
+
+  if ("signed" in data) {
+    note(`environment ${data.name} signed by ${data.signing_key}`);
     return;
   }
 

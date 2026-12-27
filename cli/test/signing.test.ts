@@ -5,10 +5,12 @@
  * signed payload and calls `admit`.
  */
 
+import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { Readable } from "node:stream";
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
@@ -35,7 +37,7 @@ function run(...argv: string[]): Promise<number> {
 
 /** The warning the CLI prints for an unsigned remote write. */
 const REMOTE_UNSIGNED =
-  "A remote worker with trusted keys will refuse this unsigned row until you set PUPPI_SIGNING_KEY, --signing-key, PUPPI_SIGNING_KEY_FILE, or puppi-signing-key.";
+  "A remote worker with trusted keys will refuse this unsigned row until you set --signing-key, PUPPI_SIGNING_KEY_FILE, or puppi-signing-key.";
 
 function expectNoSigningLine(): void {
   expect(stderr).not.toContain("unsigned");
@@ -49,7 +51,6 @@ beforeEach(async () => {
   stdout = "";
   stderr = "";
   dir = await mkdtemp(join(tmpdir(), "puppi-keys-"));
-  delete process.env["PUPPI_SIGNING_KEY"];
   delete process.env["PUPPI_SIGNING_KEY_FILE"];
   vi.spyOn(process.stdout, "write").mockImplementation((chunk) => {
     stdout += String(chunk);
@@ -64,7 +65,6 @@ beforeEach(async () => {
 afterEach(async () => {
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
-  delete process.env["PUPPI_SIGNING_KEY"];
   delete process.env["PUPPI_SIGNING_KEY_FILE"];
   await rm(dir, { recursive: true, force: true });
 });
@@ -89,7 +89,7 @@ describe("puppi keys create", () => {
     expect((await stat(join(dir, "puppi-signing-key"))).mode & 0o777).toBe(0o600);
   });
 
-  it("refuses to overwrite a key, and reads PUPPI_SIGNING_KEY instead of minting one", async () => {
+  it("shows a custom key offline without disclosing or replacing it", async () => {
     expect(await run("keys", "create", "--out", join(dir, "key"))).toBe(0);
 
     const id = stdout.trim();
@@ -100,22 +100,35 @@ describe("puppi keys create", () => {
 
     stdout = "";
     stderr = "";
-    process.env["PUPPI_SIGNING_KEY"] = material;
-
-    expect(await main(["keys", "create", "--dir", dir, "--engine-url", "http://engine:4000"])).toBe(
-      0,
-    );
+    expect(await main(["keys", "show", "--dir", dir, "--signing-key", join(dir, "key")])).toBe(0);
     expect(stdout.trim()).toBe(id);
-    expect(stderr).toContain("read PUPPI_SIGNING_KEY");
+    expect(stderr).toContain(join(dir, "key"));
+    expect(stdout + stderr).not.toContain(material);
+  });
+
+  it("keeps a custom key out of git add and refuses to overwrite a tracked file", async () => {
+    const git = (...args: string[]) => execFileSync("git", args, { cwd: dir, encoding: "utf8" });
+    git("init", "-q");
+    await writeFile(join(dir, ".gitignore"), "out/");
+    const path = join(dir, "prod[1].key");
+    expect(await run("keys", "create", "--out", path)).toBe(0);
+    const ignore = await readFile(join(dir, ".gitignore"), "utf8");
+    expect(ignore).toContain("out/\n");
+    expect(await run("keys", "create", "--out", path, "--force")).toBe(0);
+    expect(await readFile(join(dir, ".gitignore"), "utf8")).toBe(ignore);
+    await writeFile(join(dir, "tracked"), "existing");
+    git("add", ".");
+    expect(git("ls-files")).toBe(".gitignore\ntracked\n");
+    expect(await run("keys", "create", "--out", join(dir, "tracked"), "--force")).toBe(2);
+    expect(await readFile(join(dir, "tracked"), "utf8")).toBe("existing");
   });
 });
 
-/** The key `PUPPI_SIGNING_KEY` makes the CLI load. */
 async function useKey(material = SIGNING_KEY): Promise<SigningKey> {
-  process.env["PUPPI_SIGNING_KEY"] = material;
+  await writeFile(join(dir, "puppi-signing-key"), material);
   const key = await loadSigningKey(dir);
 
-  if (!key) throw new Error("PUPPI_SIGNING_KEY was not read");
+  if (!key) throw new Error("key file was not read");
 
   return key;
 }
@@ -147,7 +160,7 @@ describe("signed writes", () => {
         schedules_paused: false,
         executor: "remote",
         signature: "stored",
-        signing_key: key.id,
+        signing_key: key.fingerprint,
         active_deployment_id: null,
         inserted_at: "2026-10-16T00:00:00Z",
       },
@@ -157,7 +170,7 @@ describe("signed writes", () => {
         secret_refs: { password: "warehouse_password" },
         mode: "live",
         signature: "stored",
-        signing_key: key.id,
+        signing_key: key.fingerprint,
         updated_at: "2026-10-16T00:00:00Z",
       },
     });
@@ -180,7 +193,7 @@ describe("signed writes", () => {
     expect(calls.filter((call) => call.method === "PUT").map((call) => call.path)).toEqual([
       "/environments/prod/signature",
     ]);
-    expect(signed.signing_key).toBe(key.id);
+    expect(signed.signing_key).toBe(key.fingerprint);
     expect(signed.signature).toEqual(expect.any(String));
     expect(signed.signature.length).toBeGreaterThan(0);
     expect(stdout).toContain("signed by");
@@ -218,7 +231,7 @@ describe("signed writes", () => {
       signing_key: string;
     };
 
-    expect(bound.signing_key).toBe(key.id);
+    expect(bound.signing_key).toBe(key.fingerprint);
     expect(bound.signature).toEqual(expect.any(String));
     expect(bound.signature.length).toBeGreaterThan(0);
   });
@@ -233,98 +246,60 @@ describe("signed writes", () => {
     expect(calls).toEqual([]);
   });
 
-  it("exits 2 when an existing environment is not signed by this key", async () => {
-    await useKey();
-    engine({
-      "GET /environments": [
-        {
-          id: "e1",
-          name: "prod",
-          kind: "persistent",
-          storage_prefix: "prod",
-          strict: false,
-          schedules_paused: false,
-          executor: "remote",
-          signature: null,
-          signing_key: null,
-          active_deployment_id: null,
-          inserted_at: "2026-10-16T00:00:00Z",
-        },
-      ],
-    });
-
-    expect(await run("env", "create", "prod", "--executor", "remote")).toBe(2);
-    expect(stderr).toContain("not signed by");
-    expect(calls.map((call) => call.method)).toEqual(["GET"]);
-  });
-
-  it("exits 2 before posting placement when the stored executor differs", async () => {
-    await useKey();
-    engine({
-      "GET /environments": [
-        {
-          id: "e1",
-          name: "prod",
-          kind: "persistent",
-          storage_prefix: "prod",
-          strict: false,
-          schedules_paused: false,
-          executor: "local",
-          signature: null,
-          signing_key: null,
-          active_deployment_id: null,
-          inserted_at: "2026-10-16T00:00:00Z",
-        },
-      ],
-      "POST /environments/prod/placement": {
-        id: "e1",
-        name: "prod",
-        kind: "persistent",
-        storage_prefix: "prod",
-        strict: false,
-        schedules_paused: false,
-        executor: "remote",
-        signature: null,
-        signing_key: null,
-        active_deployment_id: null,
-        inserted_at: "2026-10-16T00:00:00Z",
-      },
-    });
-
-    expect(await run("env", "create", "prod", "--executor", "remote")).toBe(2);
-    expect(stderr).toContain("not signed by");
-    expect(calls.map((call) => `${call.method} ${call.path}`)).toEqual(["GET /environments"]);
-  });
-
-  it("places an existing unsigned environment on hosted without refusing the key", async () => {
-    await useKey();
-    const stored = {
+  it.each([
+    ["an unsigned hosted environment", "hosted", null],
+    ["an unsigned remote environment", "remote", null],
+    ["an environment signed with another key", "remote", "ed25519:previous"],
+  ])("signs %s", async (_name, stored, signedBy) => {
+    const key = await useKey();
+    const environment = {
       id: "e1",
       name: "prod",
       kind: "persistent",
-      storage_prefix: "prod",
+      storage_prefix: "puppi_prod_0123456789",
       strict: false,
       schedules_paused: false,
-      executor: "local",
-      signature: null,
-      signing_key: null,
+      executor: stored,
+      signature: signedBy ? "previous" : null,
+      signing_key: signedBy,
       active_deployment_id: null,
       inserted_at: "2026-10-16T00:00:00Z",
     };
+    const signed = { ...environment, signature: "stored", signing_key: key.fingerprint };
 
     engine({
-      "GET /environments": [stored],
-      "POST /environments/prod/placement": { ...stored, executor: "hosted" },
+      "GET /environments/prod": environment,
+      "PUT /environments/prod/signature": signed,
     });
 
-    expect(await run("env", "create", "prod", "--executor", "hosted")).toBe(0);
-    expect(stderr).not.toContain("not signed by");
-    expectNoSigningLine();
+    expect(await run("env", "sign")).toBe(0);
     expect(calls.map((call) => `${call.method} ${call.path}`)).toEqual([
-      "GET /environments",
-      "POST /environments/prod/placement",
+      "GET /environments/prod",
+      "PUT /environments/prod/signature",
     ]);
-    expect(calls[1]?.body).toEqual({ executor: "hosted" });
+    expect(calls[1]?.body).toMatchObject({ signing_key: key.fingerprint });
+    expect(stdout).toContain(`signed by ${key.fingerprint}`);
+
+    engine({ "GET /environments/prod": { ...environment, ...(calls[1]?.body as object) } });
+    calls.length = 0;
+    expect(await run("env", "sign")).toBe(0);
+    expect(calls.map((call) => call.method)).toEqual(["GET"]);
+  });
+
+  it("requires an explicit signing key or a configured one", async () => {
+    engine({});
+    expect(await run("env", "sign")).toBe(2);
+    expect(stderr).toContain("puppi keys create");
+    expect(calls).toEqual([]);
+  });
+
+  it("keeps an existing hosted environment unsigned until explicitly signed", async () => {
+    await useKey();
+    engine({ "GET /environments": [{ name: "prod", executor: "hosted", signing_key: null }] });
+    expect(await run("env", "create", "prod")).toBe(0);
+    expect(await run("env", "create", "prod", "--executor", "remote")).toBe(2);
+    expect(stderr).toContain("puppi env sign --env prod");
+    expect(calls.every((call) => call.method === "GET")).toBe(true);
   });
 
   it("does not warn when an existing environment keeps its signature", async () => {
@@ -380,12 +355,13 @@ describe("signed writes", () => {
     expect(calls.some((call) => call.method === "PUT")).toBe(false);
   });
 
-  it("lets PUPPI_SIGNING_KEY beat --signing-key, and a missing key file is an error", async () => {
+  it("prefers --signing-key to PUPPI_SIGNING_KEY_FILE and rejects a missing key file", async () => {
     const envKey = await useKey();
     const fileKey = await useKey(OTHER_SIGNING_KEY);
 
     await writeFile(join(dir, "file-key"), `${fileKey.material}\n`);
-    process.env["PUPPI_SIGNING_KEY"] = envKey.material;
+    process.env["PUPPI_SIGNING_KEY_FILE"] = join(dir, "env-key");
+    await writeFile(join(dir, "env-key"), envKey.material);
     engine({
       "GET /environments": [],
       "POST /environments": {
@@ -410,7 +386,7 @@ describe("signed writes", () => {
         schedules_paused: false,
         executor: "hosted",
         signature: "stored",
-        signing_key: envKey.id,
+        signing_key: fileKey.fingerprint,
         active_deployment_id: null,
         inserted_at: "2026-10-16T00:00:00Z",
       },
@@ -427,9 +403,8 @@ describe("signed writes", () => {
     expect(created).not.toHaveProperty("signing_key");
     expect(created).not.toHaveProperty("storage_prefix");
     expect(created).toMatchObject({ executor: "hosted" });
-    expect(signed?.signing_key).toBe(envKey.id);
+    expect(signed?.signing_key).toBe(fileKey.fingerprint);
 
-    delete process.env["PUPPI_SIGNING_KEY"];
     process.env["PUPPI_SIGNING_KEY_FILE"] = join(dir, "missing-key");
     expect(await run("env", "create", "prod")).toBe(2);
     expect(stderr).toContain("no signing key");
@@ -543,7 +518,7 @@ describe("signed writes", () => {
         secret_refs: {},
         mode: "live",
         signature: "would-not-verify",
-        signing_key: key.id,
+        signing_key: key.fingerprint,
         updated_at: "2026-10-16T00:00:00Z",
       },
     });
@@ -772,6 +747,61 @@ describe("unsigned deploy", () => {
 });
 
 describe("puppi worker", () => {
+  it("protects setup credentials, reuses the token and asks before moving hosted work", async () => {
+    const git = (...args: string[]) => execFileSync("git", args, { cwd: dir, encoding: "utf8" });
+    git("init", "-q");
+    const input = vi.spyOn(process, "stdin", "get");
+    const answer = (text: string) =>
+      input.mockReturnValue(Readable.from([text]) as typeof process.stdin);
+    const env = { name: "prod", executor: "hosted", storage_prefix: "puppi_prod_1234567890" };
+    const routes = {
+      "GET /environments/prod": env,
+      "GET /environments/prod/bindings": [],
+      "GET /environments/prod/secrets": [],
+      "PUT /environments/prod/signature": env,
+      "GET /workers": { workers: [] },
+      "GET /worker-tokens": [],
+      "POST /worker-tokens": { id: "t1", name: "west", token: "pwt_once" },
+    };
+    engine(routes);
+    answer("y\ny\nwest\n");
+    expect(await run("worker", "setup")).toBe(0);
+    const key = await loadSigningKey(dir);
+    if (!key) throw new Error("missing key");
+    const folder = join(dir, "puppi-worker-west");
+    const compose = await readFile(join(folder, "compose.yaml"), "utf8");
+    expect(compose).toContain(key.id);
+    expect(compose + stdout + stderr).not.toContain(key.material);
+    expect(compose + stdout + stderr).not.toContain("pwt_once");
+    expect((await stat(join(folder, "worker-token"))).mode & 0o777).toBe(0o600);
+    git("add", ".");
+    expect(git("ls-files")).not.toMatch(/worker-token|puppi-signing-key/);
+    const signed = calls.find((c) => c.method === "PUT")?.body as object;
+    engine({
+      ...routes,
+      "GET /environments/prod": { ...env, ...signed, active_deployment_id: "d1" },
+      "GET /environments/prod/deployments?active=true": [
+        { signature: "stored", signing_key: key.fingerprint },
+      ],
+      "GET /worker-tokens": [{ name: "west" }],
+      "GET /workers": {
+        workers: [
+          { id: "west", residency: "strict", trusted_keys: [key.fingerprint], secrets: [] },
+        ],
+      },
+      "POST /environments/prod/placement": { executor: "remote" },
+    });
+    answer("west\nn\n");
+    expect(await run("worker", "setup")).toBe(0);
+    expect(calls.filter((c) => c.method === "POST").map((c) => c.path)).toEqual(["/worker-tokens"]);
+    answer("west\ny\n");
+    expect(await run("worker", "setup")).toBe(0);
+    expect(calls.filter((c) => c.method === "POST").map((c) => c.path)).toEqual([
+      "/worker-tokens",
+      "/environments/prod/placement",
+    ]);
+  });
+
   it("creates, lists and revokes tokens, and the token is not in the list", async () => {
     engine({
       "POST /worker-tokens": {

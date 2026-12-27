@@ -33,7 +33,6 @@ beforeAll(async () => {
 });
 
 afterEach(() => {
-  delete process.env["PUPPI_SIGNING_KEY"];
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
 });
@@ -169,10 +168,10 @@ describe("pushDeployment", () => {
   });
 
   it("signs the bundle digest the worker will see", async () => {
-    process.env["PUPPI_SIGNING_KEY"] = SIGNING_KEY;
+    await writeFile(join(dir, "puppi-signing-key"), SIGNING_KEY);
     const key = await loadSigningKey(dir);
 
-    if (!key) throw new Error("PUPPI_SIGNING_KEY was not read");
+    if (!key) throw new Error("key file was not read");
 
     const calls = engine({
       [`HEAD /bundles/${hash}`]: head(200),
@@ -189,7 +188,7 @@ describe("pushDeployment", () => {
       type: "spki",
     });
 
-    expect(body.signing_key).toBe(key.id);
+    expect(body.signing_key).toBe(key.fingerprint);
     expect(
       verify(
         null,

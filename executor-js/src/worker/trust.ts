@@ -56,14 +56,48 @@ export function parseTrustedKeys(raw: string | undefined): TrustedKey[] {
     .map(parseTrustedKey);
 }
 
-export function fingerprintOf(signingKey: string): string | null {
-  const raw = rawKey(signingKey);
-  if (!raw) return null;
+export const STRICT_REQUIRES_TRUSTED_KEYS = "PUPPI_RESIDENCY=strict requires PUPPI_TRUSTED_KEYS";
 
-  return createHash("sha256").update(raw).digest("hex");
+const ENVIRONMENT_PREFIX = /^puppi_(?:[a-z0-9]+_)*[0-9a-f]{10}$/;
+// AttemptWorker.output_storage_ref appends the materialization, attempt and fence.
+const PUPPI_TABLE_NAME = /^[a-zA-Z0-9_]+__[0-9a-f]{8}_[0-9a-f]{8}_e[0-9]+$/;
+
+function isPuppiTableRef(ref: string): boolean {
+  const dot = ref.indexOf(".");
+  const prefix = ref.slice(0, dot);
+  return (
+    dot > 0 &&
+    prefix.length <= 47 &&
+    ENVIRONMENT_PREFIX.test(prefix) &&
+    PUPPI_TABLE_NAME.test(ref.slice(dot + 1))
+  );
 }
 
-export const STRICT_REQUIRES_TRUSTED_KEYS = "PUPPI_RESIDENCY=strict requires PUPPI_TRUSTED_KEYS";
+// Only the first target reaches `admit`. The entire batch must share its
+// environment prefix, even when signature checks are off.
+export function validateDropTargets(
+  refs: unknown,
+):
+  | { ok: true; refs: [string, ...string[]] }
+  | { ok: false; reason: string; class: "retryable" | "terminal" } {
+  if (!Array.isArray(refs) || refs.length === 0 || refs.some((ref) => typeof ref !== "string")) {
+    return { ok: false, reason: "drop-tables frame is missing storage refs", class: "retryable" };
+  }
+
+  const targets = refs as [string, ...string[]];
+  const first = targets[0];
+  const prefix = first.slice(0, first.indexOf(".") + 1);
+  const invalid = targets.find((ref) => !isPuppiTableRef(ref) || !ref.startsWith(prefix));
+  if (invalid !== undefined) {
+    return {
+      ok: false,
+      reason: `${invalid} is not a Puppi table in this environment`,
+      class: "terminal",
+    };
+  }
+
+  return { ok: true, refs: targets };
+}
 
 /**
  * Whether this worker will run `lease`.
@@ -344,7 +378,7 @@ function verifySubject<T extends SigningSubject>(
   const subject = subjectOf(value);
   if (!subject) return { ok: false, reason: unsigned };
 
-  const key = keys.find((item) => item.fingerprint === fingerprintOf(signingKey));
+  const key = keys.find((item) => item.fingerprint === signingKey);
   if (!key || !verifySignature(key.raw, signingPayload(subject), signature)) {
     return { ok: false, reason: unsigned.replace(/^unsigned /, "rejected ") };
   }
@@ -370,7 +404,7 @@ function deploymentFingerprint(signatures: unknown): string | null {
   if (!isRecord(signatures) || !isRecord(signatures["deployment"])) return null;
 
   const key = signatures["deployment"]["signing_key"];
-  return typeof key === "string" ? fingerprintOf(key) : null;
+  return typeof key === "string" && /^[0-9a-f]{64}$/.test(key) ? key : null;
 }
 
 function refuse(reason: string, signingKey: string | null): Refused {

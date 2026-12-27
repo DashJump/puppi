@@ -75,9 +75,8 @@ const FOOTER = [
   "  --engine-url or PUPPI_ENGINE_URL says where the engine is (default",
   `  ${DEFAULT_SERVER}).`,
   "  puppi login stores a key for that server.",
-  "  A signing key (puppi-signing-key, --signing-key, PUPPI_SIGNING_KEY_FILE,",
-  "  or PUPPI_SIGNING_KEY) signs deploy, env create and env bind.",
-  "  Every command takes --json and prints its result. Warnings stay on stderr.",
+  "  Signing key file: --signing-key, PUPPI_SIGNING_KEY_FILE, then puppi-signing-key in --dir.",
+  "  Use --json for structured results. Worker setup is interactive. Warnings stay on stderr.",
   "",
   "  Exit codes: 0 fine, 1 the engine refused or the run did not succeed",
   "  (failed, blocked downstream, or a quarantined materialization), 2 usage,",
@@ -120,6 +119,8 @@ export async function main(argv: string[]): Promise<number> {
 
     if (unknown) throw new UsageError(unknown);
 
+    if (has(args, "signing-key") && !flag(args, "signing-key"))
+      throw new UsageError("--signing-key needs a file");
     const named = namedEnvironment(args);
     const ctx: CommandContext = {
       args,

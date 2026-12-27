@@ -269,6 +269,7 @@ puppi-env.d.ts
 
 # Local values for this project. Not deployed.
 bindings.local.json
+puppi-signing-key
 `;
 
 function json(value: unknown): string {

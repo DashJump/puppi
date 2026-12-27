@@ -20,11 +20,12 @@ import {
   admit,
   parseTrustedKeys,
   STRICT_REQUIRES_TRUSTED_KEYS,
+  validateDropTargets,
   type LeaseView,
   type TrustedKey,
 } from "./trust.js";
 
-const WORKER_VERSION = "0.4";
+const WORKER_VERSION = "0.5";
 // The socket closes after 60s with no frame. This pulse is the keepalive.
 const PULSE_MS = 20_000;
 const SILENCE_MS = 60_000;
@@ -399,7 +400,6 @@ async function acceptDrop(
   const claimToken = frame["claim_token"];
   const connection = frame["connection"];
   const binding = frame["binding"];
-  const refs = frame["storage_refs"];
   const digest = frame["bundle_digest"];
 
   if (typeof claimToken !== "string" || typeof connection !== "string" || !isRecord(binding)) {
@@ -407,8 +407,9 @@ async function acceptDrop(
     return;
   }
 
-  if (!Array.isArray(refs) || refs.some((ref) => typeof ref !== "string")) {
-    fail("drop-tables frame is missing storage refs");
+  const targets = validateDropTargets(frame["storage_refs"]);
+  if (!targets.ok) {
+    fail(targets.reason, targets.class);
     return;
   }
 
@@ -425,7 +426,7 @@ async function acceptDrop(
         digest,
         input: {
           bindings: { [connection]: binding },
-          output_storage_ref: typeof refs[0] === "string" ? refs[0] : "",
+          output_storage_ref: targets.refs[0],
           inputs: {},
           checkpoint: null,
         } as unknown as ExecutorInput,
@@ -502,7 +503,7 @@ async function acceptDrop(
       bundle_ref: path,
       connection,
       binding: filled,
-      storage_refs: refs,
+      storage_refs: targets.refs,
     })
   ) {
     return;
@@ -1009,6 +1010,19 @@ function readConfig(): Config {
     throw new Error(STRICT_REQUIRES_TRUSTED_KEYS);
   }
 
+  const verifySignatures = readSignatureVerification();
+
+  if (verifySignatures && config.trustedKeys.length === 0) {
+    throw new Error(
+      "PUPPI_TRUSTED_KEYS is required. " +
+        "Set PUPPI_VERIFY_SIGNATURES=off to run work without checking who signed it.",
+    );
+  }
+
+  if (!verifySignatures && config.trustedKeys.length > 0) {
+    throw new Error("PUPPI_VERIFY_SIGNATURES=off cannot be combined with PUPPI_TRUSTED_KEYS");
+  }
+
   return config;
 }
 
@@ -1035,6 +1049,13 @@ function readResidency(): Residency {
   if (raw === "standard" || raw === "strict") return raw;
 
   throw new Error("PUPPI_RESIDENCY must be standard or strict");
+}
+
+function readSignatureVerification(): boolean {
+  const raw = optional("PUPPI_VERIFY_SIGNATURES") ?? "on";
+  if (raw === "on" || raw === "off") return raw === "on";
+
+  throw new Error("PUPPI_VERIFY_SIGNATURES must be on or off");
 }
 
 function childEnv(scratch: string): NodeJS.ProcessEnv {
