@@ -1,0 +1,31 @@
+#!/usr/bin/env bash
+# Recheck Postgres and Docker after an orb wakes. Do not install packages here.
+set -euo pipefail
+
+cd "$(dirname "$0")/.."
+
+if ! systemctl is-active --quiet postgresql; then
+	sudo systemctl start postgresql
+fi
+
+if ! pg_isready -h 127.0.0.1 -p 5432 -q; then
+	echo "resume: postgres is not accepting connections on 127.0.0.1:5432" >&2
+	exit 1
+fi
+
+if ! systemctl is-active --quiet docker; then
+	sudo systemctl start docker
+fi
+
+repo_root="$(pwd)"
+profile_marker="# puppi local toolchain"
+if ! grep -Fqx "$profile_marker" "$HOME/.bash_profile" 2>/dev/null; then
+	cat >> "$HOME/.bash_profile" <<EOF
+
+$profile_marker
+case ":\$PATH:" in
+  *:"$repo_root/node_modules/.bin":*) ;;
+  *) export PATH="$repo_root/node_modules/.bin:\$PATH" ;;
+esac
+EOF
+fi
