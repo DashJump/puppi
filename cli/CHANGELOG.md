@@ -1,5 +1,18 @@
 # @puppi/cli
 
+## 0.5.0
+
+### Minor Changes
+
+- 27adecd: Use `puppi worker setup --env prod` to prepare a strict Docker worker. `puppi env sign --env prod` signs an existing environment without moving it. `puppi keys show` prints the public key, fingerprint and private key path. Replace `PUPPI_SIGNING_KEY` with a file selected by `--signing-key` or `PUPPI_SIGNING_KEY_FILE`.
+
+  Worker protocol 0.5 requires SHA-256 fingerprints in `signing_key`. Upgrade the engine and workers together. Workers require `PUPPI_TRUSTED_KEYS` by default. Only standard workers can opt out with `PUPPI_VERIFY_SIGNATURES=off`. Workers check every storage reference before dropping tables.
+
+### Patch Changes
+
+- Updated dependencies [27adecd]
+  - @puppi/executor-js@0.3.0
+
 ## 0.4.1
 
 ### Patch Changes
