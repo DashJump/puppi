@@ -800,6 +800,14 @@ describe("puppi worker", () => {
       "/worker-tokens",
       "/environments/prod/placement",
     ]);
+
+    await writeFile(join(dir, "next-key"), OTHER_SIGNING_KEY);
+    calls.length = 0;
+    answer("y\nwest\n");
+    expect(await run("worker", "setup", "--signing-key", join(dir, "next-key"))).toBe(2);
+    expect(stderr).toContain("Worker west already exists");
+    expect(calls.filter((call) => call.method !== "GET")).toEqual([]);
+    expect(await readFile(join(folder, "compose.yaml"), "utf8")).toBe(compose);
   });
 
   it("creates, lists and revokes tokens, and the token is not in the list", async () => {

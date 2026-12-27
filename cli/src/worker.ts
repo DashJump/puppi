@@ -149,9 +149,6 @@ async function setupWorker(
       note(`Run puppi deploy --env ${name} with this key before switching to remote.`);
     if (needsSignature || bindingsToSign.length) {
       if (!(await confirm("Sign the settings above, replacing any listed signatures?"))) return;
-      if (needsSignature) await signEnvironment(api, environment, key);
-      for (const change of bindingsToSign)
-        await api.put(envPath(name, `/bindings/${encodeURIComponent(change.name)}`), change.body);
     }
     const id = await ask("Worker name:");
     if (!/^[a-z0-9][a-z0-9_-]{0,62}$/.test(id))
@@ -205,6 +202,12 @@ async function setupWorker(
         throw error;
       }
     }
+
+    // A conflicting worker configuration must leave the existing signatures intact.
+    if (needsSignature) await signEnvironment(api, environment, key);
+    for (const change of bindingsToSign)
+      await api.put(envPath(name, `/bindings/${encodeURIComponent(change.name)}`), change.body);
+
     note(
       `Securely copy only compose.yaml and worker-token from ${folder} to the worker. Create secrets/ beside them. Give UID 1000 access to the token and secret files.`,
     );
