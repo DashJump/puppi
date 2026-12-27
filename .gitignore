@@ -1,4 +1,5 @@
 node_modules/
+.amp/portals/
 dist/
 *.tsbuildinfo
 *.js.map

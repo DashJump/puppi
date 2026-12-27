@@ -1,0 +1,93 @@
+#!/usr/bin/env bash
+# Install workspace packages, Postgres, and Docker for a fresh orb.
+set -euo pipefail
+
+cd "$(dirname "$0")/.."
+
+step() {
+	local label=$1
+	shift
+	local started=$SECONDS
+	echo "setup: ${label}"
+	"$@"
+	echo "setup: ${label} done in $((SECONDS - started))s"
+}
+
+node_major() {
+	node -p 'process.versions.node.split(".")[0]'
+}
+
+if ! command -v node >/dev/null 2>&1 || [[ "$(node_major)" -lt 26 ]]; then
+	echo "setup: need Node.js 26 or newer (found: $(node -v 2>/dev/null || echo none))" >&2
+	exit 1
+fi
+
+if ! command -v pnpm >/dev/null 2>&1 || [[ "$(pnpm --version)" != 12.4.2 ]]; then
+	step "install pnpm 12.4.2" sudo npm install -g pnpm@12.4.2
+fi
+
+if ! command -v psql >/dev/null 2>&1; then
+	step "install postgresql" bash -c '
+		sudo DEBIAN_FRONTEND=noninteractive apt-get update -qq
+		sudo DEBIAN_FRONTEND=noninteractive apt-get install -y postgresql postgresql-client
+	'
+fi
+
+step "enable postgres and docker" bash -c '
+	sudo systemctl enable --now postgresql
+	sudo systemctl enable --now docker
+	if ! id -nG "$USER" | grep -qw docker; then
+		sudo usermod -aG docker "$USER"
+	fi
+'
+
+cluster="$(ls /etc/postgresql | sort -V | tail -1)"
+conf="/etc/postgresql/${cluster}/main/conf.d/orb.conf"
+if [[ -z "$cluster" || ! -d "/etc/postgresql/${cluster}/main" ]]; then
+	echo "setup: postgresql has no cluster under /etc/postgresql" >&2
+	exit 1
+fi
+
+if ! sudo test -f "$conf"; then
+	step "tune postgres" bash -c "
+		sudo mkdir -p $(printf %q "/etc/postgresql/${cluster}/main/conf.d")
+		sudo tee $(printf %q "$conf") >/dev/null <<'EOF'
+fsync = off
+synchronous_commit = off
+full_page_writes = off
+EOF
+		sudo systemctl restart postgresql
+	"
+fi
+
+if ! pg_isready -h 127.0.0.1 -p 5432 -q; then
+	echo "setup: postgres is not accepting connections on 127.0.0.1:5432" >&2
+	exit 1
+fi
+
+step "set postgres password" sudo -u postgres psql -v ON_ERROR_STOP=1 -c "ALTER USER postgres WITH PASSWORD 'postgres';"
+
+step "install workspace packages" pnpm install --frozen-lockfile --prefer-offline
+
+repo_root="$(pwd)"
+profile_marker="# puppi local toolchain"
+if [[ -d "${repo_root}/node_modules/.bin" ]] && ! grep -Fqx "$profile_marker" "$HOME/.bash_profile" 2>/dev/null; then
+	cat >> "$HOME/.bash_profile" <<EOF
+
+$profile_marker
+case ":\$PATH:" in
+  *:"$repo_root/node_modules/.bin":*) ;;
+  *) export PATH="$repo_root/node_modules/.bin:\$PATH" ;;
+esac
+EOF
+fi
+
+guidance="$HOME/.config/amp/AGENTS.md"
+marker="# Puppi orb notes"
+if [[ -f "$guidance" ]] && ! grep -Fqx "$marker" "$guidance"; then
+	cat >> "$guidance" <<'EOF'
+
+# Puppi orb notes
+Postgres listens on 127.0.0.1:5432 as user postgres, password postgres, database postgres. Docker is enabled. `vp` is `node_modules/.bin/vp`. Run `vp run check`, then `vp run test`.
+EOF
+fi
