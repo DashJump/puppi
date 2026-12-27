@@ -1,6 +1,6 @@
 {
   "name": "@puppi/cli",
-  "version": "0.4.1",
+  "version": "0.5.0",
   "description": "CLI for creating, deploying, and running Puppi TypeScript data pipelines",
   "keywords": [
     "cli",
