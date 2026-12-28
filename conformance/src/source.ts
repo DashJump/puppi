@@ -95,14 +95,17 @@ export async function runSourceConformance(
       equal(source.packageName, `@puppi/adapter-${connector.type}`, "package.json name");
     }),
   );
-  checks.push(
-    await run("secretFields names what auth reads", async () => {
-      const { auth, configSchema, secretFields } = connector;
-      // A client can sign requests with additional secrets after the header key.
-      const fields = auth.scheme === "api_key_header" ? secretFields.slice(0, 1) : secretFields;
-      equal(fields, secretFieldsFor(auth, configSchema), "secretFields");
-    }),
-  );
+  if (connector.auth.scheme !== "client") {
+    checks.push(
+      await run("secretFields names what auth reads", async () => {
+        equal(
+          connector.secretFields,
+          secretFieldsFor(connector.auth, connector.configSchema),
+          "secretFields",
+        );
+      }),
+    );
+  }
   checks.push(
     await run("the default API version is listed, and any other fails construction", () =>
       apiVersions(source),
@@ -122,7 +125,12 @@ export async function runSourceConformance(
 
   const credentialChecks: [string, (source: Source) => Promise<void>][] = [
     ["check passes on a 200 from its operation", checkPasses],
-    ["the credential is a header from the secrets argument, never the URL", credential],
+    [
+      connector.auth.scheme === "client"
+        ? "client credentials stay out of the URL"
+        : "the credential is a header from the secrets argument, never the URL",
+      credential,
+    ],
     ["every request carries a user agent", userAgent],
     ["check reports 401 as authentication and 403 as authorization", checkRefusals],
     ["check throws on a 429 and a 503, naming the status, not the secret", checkThrows],
@@ -177,9 +185,8 @@ class Source {
     const secrets: Record<string, string> = {};
 
     if (auth.secret) secrets[auth.secret] = SECRET;
-    if (auth.scheme === "api_key_header") {
-      for (const field of this.connector.secretFields.slice(1))
-        secrets[field] = `${SECRET}-${field}`;
+    if (auth.scheme === "client") {
+      for (const field of this.connector.secretFields) secrets[field] = `${SECRET}-${field}`;
     }
 
     if (auth.scheme !== "basic" || !auth.username) return { config: merged, secrets };
@@ -339,7 +346,7 @@ async function credential(source: Source): Promise<void> {
 
   source.checkOperation(call.url);
   assertSecretNotInUrl(call.url, source);
-  assertSchemeHeader(call.headers, source);
+  if (source.connector.auth.scheme !== "client") assertSchemeHeader(call.headers, source);
 }
 
 /** The secret value, and a secret username, stay out of the URL. The Basic encoding does too. */
@@ -419,7 +426,11 @@ async function runCredential(
   name: string,
   body: () => Promise<void>,
 ): Promise<ConformanceCheck> {
-  if (secretFieldsFor(connector.auth, connector.configSchema).length === 0) {
+  const fields =
+    connector.auth.scheme === "client"
+      ? connector.secretFields
+      : secretFieldsFor(connector.auth, connector.configSchema);
+  if (!fields?.length) {
     return skipped(name, "no auth secret");
   }
   if (connector.auth.scheme === "api_key_query") return skipped(name, QUERY_SKIP);
@@ -443,7 +454,8 @@ async function userAgent(source: Source): Promise<void> {
 
 async function checkRefusals(source: Source): Promise<void> {
   const named = source.connector.auth;
-  const secret = named.secret ?? (named.scheme === "basic" ? named.username : undefined) ?? "";
+  const fields =
+    named.scheme === "client" ? source.connector.secretFields : [named.secret ?? named.username];
 
   for (const [status, reason] of [
     [401, "authentication"],
@@ -453,8 +465,10 @@ async function checkRefusals(source: Source): Promise<void> {
 
     equal({ ok: result.ok, reason: result.reason }, { ok: false, reason }, `check on a ${status}`);
 
-    if (!result.message?.includes(secret)) {
-      throw new Error(`the ${status} message does not name ${secret}: ${result.message}`);
+    if (!fields.some((field) => field && result.message?.includes(field))) {
+      throw new Error(
+        `the ${status} message does not name ${fields.join(" or ")}: ${result.message}`,
+      );
     }
     if (JSON.stringify(result).includes(SECRET)) {
       throw new Error(`the ${status} result contains the secret`);
@@ -526,7 +540,7 @@ function replyResponse(reply: Reply | undefined): Response {
   });
 }
 
-const SCHEMES = ["none", "bearer", "api_key_header", "api_key_query", "basic"] as const;
+const SCHEMES = ["none", "client", "bearer", "api_key_header", "api_key_query", "basic"] as const;
 const CONFIG_VALUES = ["string", "integer", "boolean", "json"] as const;
 
 /**
@@ -544,7 +558,7 @@ function assertSourceExports(connector: SourceConnector): void {
   assertDocs(definition["docs"]);
   assertAuth(definition["auth"]);
   assertConfigSchema(definition["configSchema"]);
-  assertStringList(definition["secretFields"], "secretFields is not a list of names");
+  assertSecretFields(definition["secretFields"]);
   assertVersions(definition["apiVersions"], definition["defaultApiVersion"]);
   assertBaseUrl(definition["defaultBaseUrl"]);
   assertClient(exported["Client"]);
@@ -587,7 +601,7 @@ function assertAuth(auth: unknown): void {
     );
   }
 
-  if (auth["scheme"] === "none") return;
+  if (auth["scheme"] === "none" || auth["scheme"] === "client") return;
 
   if (auth["scheme"] !== "basic" || auth["secret"] !== undefined) {
     assertText(auth["secret"], "auth.secret is missing");
@@ -619,8 +633,12 @@ function assertText(value: unknown, why: string): void {
   if (typeof value !== "string" || value === "") throw new Error(why);
 }
 
-function assertStringList(value: unknown, why: string): void {
-  if (!isStringList(value)) throw new Error(why);
+function assertSecretFields(value: unknown): void {
+  if (!isStringList(value) || value.some((field) => !field.trim())) {
+    throw new Error("secretFields is not a list of names");
+  }
+  if (new Set(value).size !== value.length)
+    throw new Error("secretFields contains duplicate names");
 }
 
 function isScheme(value: unknown): value is (typeof SCHEMES)[number] {

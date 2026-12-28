@@ -26,7 +26,6 @@ import { type Api, operations } from "./operations.js";
 export default connector;
 
 const type = connector.type;
-const auth = connector.auth;
 
 /** One call returns at most this many episodes, and `max` cannot be higher. */
 const EPISODE_CAP = 1000;
@@ -107,14 +106,13 @@ export class Client extends OpenApiClient<Api> {
     options: ClientOptions & { now?: () => Date } = {},
   ) {
     super(config, options, ...openApiClientOptions(connector, config, secrets, operations));
-    this.apiKey = secrets[auth.secret] ?? "";
+    this.apiKey = secrets["api_key"] ?? "";
     this.apiSecret = secrets["api_secret"] ?? "";
     this.now = options.now ?? (() => new Date());
   }
 
-  /** `GET /categories/list` proves `api_key`. */
   override check(): Promise<CredentialCheck> {
-    return this.prove("/categories/list", auth.secret);
+    return this.prove("/categories/list", connector.secretFields.join(" and "));
   }
 
   /** The feed for an id or URL, or null when the index does not know it. */
