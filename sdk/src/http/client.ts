@@ -356,11 +356,12 @@ async function fetchChecked(
 ): Promise<Response> {
   let response: Response;
   let target = url;
+  let errorUrl = url;
 
   if (queryAuth?.key) {
     const request = new URL(url);
     request.searchParams.delete(queryAuth.parameter);
-    url = request.href;
+    errorUrl = request.href;
     request.searchParams.set(queryAuth.parameter, queryAuth.key);
     target = request.href;
   }
@@ -370,7 +371,7 @@ async function fetchChecked(
   } catch (error: unknown) {
     // A fetch error or server response can quote the entire authenticated URL.
     if (queryAuth?.key) {
-      const failure = new Error(`${api} unreachable at ${url}`);
+      const failure = new Error(`${api} unreachable at ${errorUrl}`);
       if (chain(error).some(requestTimedOut)) failure.name = "TimeoutError";
       throw failure;
     }
@@ -379,12 +380,12 @@ async function fetchChecked(
     throw new Error(`${api} unreachable at ${url}: ${message}`, { cause: error });
   }
 
-  if (response.status === 404) throw new NotFound(url);
+  if (response.status === 404) throw new NotFound(errorUrl);
 
   if (!response.ok) {
     if (queryAuth?.key) {
       await response.body?.cancel().catch(() => {});
-      throw new HttpStatusError(api, response.status, "", url, "", response.headers);
+      throw new HttpStatusError(api, response.status, "", errorUrl, "", response.headers);
     }
     const body = (await response.text().catch(() => "")).slice(0, 200);
 
