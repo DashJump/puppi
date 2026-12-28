@@ -97,6 +97,7 @@ export interface GetOptions {
 }
 
 export interface RequestOptions extends GetOptions {
+  queryAuth?: Extract<HttpAuth, { scheme: "api_key_query" }>;
   method?: "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
   /** JSON-encoded when set. Sends `content-type: application/json`. */
   body?: unknown;
@@ -128,17 +129,26 @@ export async function requestJson<T>(
 
   if (options.body !== undefined) headers["content-type"] = "application/json";
 
-  const response = await fetchChecked(fetchImpl, url, options.api, {
-    method: options.method ?? "GET",
-    headers,
-    signal: AbortSignal.timeout(options.timeoutMs ?? REQUEST_TIMEOUT_MS),
-    ...(options.body !== undefined ? { body: JSON.stringify(options.body) } : {}),
-  });
+  const response = await fetchChecked(
+    fetchImpl,
+    url,
+    options.api,
+    {
+      method: options.method ?? "GET",
+      headers,
+      signal: AbortSignal.timeout(options.timeoutMs ?? REQUEST_TIMEOUT_MS),
+      ...(options.body !== undefined ? { body: JSON.stringify(options.body) } : {}),
+    },
+    options.queryAuth,
+  );
 
   return {
     status: response.status,
     headers: response.headers,
-    data: (await response.json()) as T,
+    data: (await response.json().catch((error) => {
+      if (options.queryAuth?.key) throw new Error(`${options.api} returned invalid JSON`);
+      throw error;
+    })) as T,
   };
 }
 
@@ -342,20 +352,41 @@ async function fetchChecked(
   url: string,
   api: string,
   init: RequestInit,
+  queryAuth?: RequestOptions["queryAuth"],
 ): Promise<Response> {
   let response: Response;
+  let target = url;
+  let errorUrl = url;
+
+  if (queryAuth?.key) {
+    const request = new URL(url);
+    request.searchParams.delete(queryAuth.parameter);
+    errorUrl = request.href;
+    request.searchParams.set(queryAuth.parameter, queryAuth.key);
+    target = request.href;
+  }
 
   try {
-    response = await fetchImpl(url, init);
+    response = await fetchImpl(target, init);
   } catch (error: unknown) {
+    // A fetch error or server response can quote the entire authenticated URL.
+    if (queryAuth?.key) {
+      const failure = new Error(`${api} unreachable at ${errorUrl}`);
+      if (chain(error).some(requestTimedOut)) failure.name = "TimeoutError";
+      throw failure;
+    }
     const message = error instanceof Error ? error.message : String(error);
 
     throw new Error(`${api} unreachable at ${url}: ${message}`, { cause: error });
   }
 
-  if (response.status === 404) throw new NotFound(url);
+  if (response.status === 404) throw new NotFound(errorUrl);
 
   if (!response.ok) {
+    if (queryAuth?.key) {
+      await response.body?.cancel().catch(() => {});
+      throw new HttpStatusError(api, response.status, "", errorUrl, "", response.headers);
+    }
     const body = (await response.text().catch(() => "")).slice(0, 200);
 
     throw new HttpStatusError(
@@ -800,6 +831,7 @@ export async function* eachPage<T, C>(options: {
 export interface JsonClientDefaults {
   api: string;
   baseUrl: string;
+  queryAuth?: RequestOptions["queryAuth"];
   /** Sent with every request, under whatever the binding's config adds. */
   headers?: Record<string, string>;
 }
@@ -815,6 +847,7 @@ export class JsonClient {
   protected readonly userAgent: string;
   protected readonly api: string;
   protected readonly headers: Record<string, string>;
+  protected readonly queryAuth: RequestOptions["queryAuth"];
 
   constructor(
     config: Record<string, unknown>,
@@ -822,6 +855,7 @@ export class JsonClient {
     defaults: JsonClientDefaults,
   ) {
     this.api = defaults.api;
+    this.queryAuth = defaults.queryAuth;
     this.base = trimSlash((config["base_url"] as string | undefined) ?? defaults.baseUrl);
     this.fetchImpl = options.fetch ?? fetch;
     this.userAgent = options.userAgent ?? userAgentFor(defaults.api);
@@ -863,8 +897,13 @@ export class JsonClient {
   ): Promise<HttpResult<T>> {
     const url = /^https?:\/\//i.test(pathOrUrl) ? pathOrUrl : `${this.base}${pathOrUrl}`;
 
+    if (this.queryAuth?.key && new URL(url).origin !== new URL(this.base).origin) {
+      throw new Error(`${this.api} refused to send a query credential to another origin`);
+    }
+
     return requestJson<T>(this.fetchImpl, url, {
       api: this.api,
+      queryAuth: this.queryAuth,
       userAgent: this.userAgent,
       headers: this.headers,
       ...init,
