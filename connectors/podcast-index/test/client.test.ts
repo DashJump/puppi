@@ -12,6 +12,7 @@ import { operations } from "../src/operations.js";
 const KEY = "UXKCGDSYGUUEVQJSYDZH";
 const SECRET = "yzJe2eE7XV-3eY576dyRZ6wXyAbndh6LUrCZ8KN|";
 const UNIX = 1_613_713_388;
+const credentials = { api_key: KEY, api_secret: SECRET };
 const OBSERVED_AT = new Date(UNIX * 1000).toISOString();
 /** Independent of the client: sha1(key + secret + unix time), lowercase hex. */
 const AUTHORIZATION = "73a1fffed61c1d30d858beb1fc48f355386449d2";
@@ -46,11 +47,10 @@ function clientFor(respond: (url: URL) => Response, options: { now?: () => Date 
     return respond(url);
   }) as typeof fetch;
 
-  const client = new Client(
-    { base_url: "https://podcastindex.test" },
-    { api_key: KEY, api_secret: SECRET },
-    { fetch: fetchImpl, now: options.now ?? (() => new Date(UNIX * 1000)) },
-  );
+  const client = new Client({ base_url: "https://podcastindex.test" }, credentials, {
+    fetch: fetchImpl,
+    now: options.now ?? (() => new Date(UNIX * 1000)),
+  });
 
   return { calls, client };
 }
@@ -117,6 +117,7 @@ const newestEpisode = {
 
 describe("podcast-index connector", () => {
   it("exports the source interface and is a conformant source", async () => {
+    expect(connector.default.secretFields).toEqual(Object.keys(credentials));
     assertConformant(
       await runSourceConformance({
         connector,

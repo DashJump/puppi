@@ -3,8 +3,6 @@
  * API. Each request is signed with `X-Auth-Key`, `X-Auth-Date`, and
  * `Authorization: sha1(apiKey + apiSecret + unixTime)`. The date is refreshed
  * per request; the API rejects a timestamp outside a three-minute window.
- * `api_secret` is a second binding secret. The connector can name only
- * `api_key`.
  */
 
 import { createHash } from "node:crypto";

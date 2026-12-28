@@ -97,11 +97,10 @@ export async function runSourceConformance(
   );
   checks.push(
     await run("secretFields names what auth reads", async () => {
-      equal(
-        connector.secretFields,
-        secretFieldsFor(connector.auth, connector.configSchema),
-        "secretFields",
-      );
+      const { auth, configSchema, secretFields } = connector;
+      // A client can sign requests with additional secrets after the header key.
+      const fields = auth.scheme === "api_key_header" ? secretFields.slice(0, 1) : secretFields;
+      equal(fields, secretFieldsFor(auth, configSchema), "secretFields");
     }),
   );
   checks.push(
@@ -178,6 +177,10 @@ class Source {
     const secrets: Record<string, string> = {};
 
     if (auth.secret) secrets[auth.secret] = SECRET;
+    if (auth.scheme === "api_key_header") {
+      for (const field of this.connector.secretFields.slice(1))
+        secrets[field] = `${SECRET}-${field}`;
+    }
 
     if (auth.scheme !== "basic" || !auth.username) return { config: merged, secrets };
 
