@@ -296,8 +296,9 @@ export function openApiClientOptions(
     definition.apiVersions,
     definition.defaultApiVersion,
   );
+  const auth = httpAuth(definition, config, secrets);
   const headers = {
-    ...authHeaders(httpAuth(definition, config, secrets)),
+    ...authHeaders(auth),
     ...extraHeaders(overrides.headers, version),
   };
   const defaults: JsonClientDefaults = {
@@ -306,6 +307,7 @@ export function openApiClientOptions(
   };
 
   if (Object.keys(headers).length > 0) defaults.headers = headers;
+  if (auth.scheme === "api_key_query" && auth.key) defaults.queryAuth = auth;
 
   return [defaults, operationTable(operations, overrides)];
 }
@@ -485,6 +487,10 @@ export class OpenApiClient<A extends ApiTypes = ApiTypes> extends JsonClient {
             const data = extracted.data as Row[];
             let next = extracted.next;
 
+            if (this.queryAuth && followsUrl(rule) && typeof next === "string") {
+              next = this.sameOrigin(next, given.base);
+            }
+
             if (isOffset(rule.next) && rule.param && next !== null) {
               const start = Number(cursor ?? supplied(operation, rule.param, given) ?? 0);
 
@@ -554,7 +560,7 @@ export class OpenApiClient<A extends ApiTypes = ApiTypes> extends JsonClient {
     try {
       next = new URL(url, `${trimSlash(base ?? this.base)}/`);
     } catch {
-      throw new Error(`${this.api} sent a next page that is not a URL: ${url}`);
+      throw new Error(`${this.api} sent a next page that is not a URL`);
     }
 
     const expected = new URL(`${trimSlash(base ?? this.base)}/`).origin;
@@ -563,6 +569,7 @@ export class OpenApiClient<A extends ApiTypes = ApiTypes> extends JsonClient {
       throw new Error(`${this.api} sent a next page on ${next.origin}, not ${expected}`);
     }
 
+    if (this.queryAuth) next.searchParams.delete(this.queryAuth.parameter);
     return next.href;
   }
 

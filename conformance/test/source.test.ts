@@ -526,7 +526,7 @@ describe("runSourceConformance", () => {
     ).toEqual(["secretFields names what auth reads"]);
   });
 
-  it("skips api_key_query credential checks until URLs redact secrets", async () => {
+  it("checks the query credential and rejection messages", async () => {
     const checks = await runSourceConformance({
       connector: schemeConnector({ scheme: "api_key_query" }),
       operations,
@@ -535,19 +535,30 @@ describe("runSourceConformance", () => {
     });
     const credential = [
       "check passes on a 200 from its operation",
-      "the credential is a header from the secrets argument, never the URL",
+      "the credential appears only in the declared query parameter",
       "every request carries a user agent",
       "check reports 401 as authentication and 403 as authorization",
       "check throws on a 429 and a 503, naming the status, not the secret",
     ];
 
     expect(checks.filter((check) => check.status === "failed")).toEqual([]);
-    expect(
-      checks
-        .filter((check) => credential.includes(check.name))
-        .map((check) => [check.status, check.detail]),
-    ).toEqual(
-      credential.map(() => ["skipped", "api_key_query waits until secrets are redacted from URLs"]),
+    expect(checks.filter((check) => check.status === "passed").map((check) => check.name)).toEqual(
+      expect.arrayContaining(credential),
+    );
+  });
+
+  it("rejects a query credential copied into a second parameter", async () => {
+    const checks = await runSourceConformance({
+      connector: schemeConnector({ scheme: "api_key_query", secretInUrl: true }),
+      operations,
+      root: root(),
+      config: { base_url: "https://api.test" },
+    });
+    expect(checks).toContainEqual(
+      expect.objectContaining({
+        name: "the credential appears only in the declared query parameter",
+        status: "failed",
+      }),
     );
   });
 });
@@ -600,6 +611,9 @@ function schemeConnector(options: SchemeOptions): SourceConnector {
           api: "example",
           baseUrl: "https://api.test",
           headers: schemeHeaders(options, config, secrets),
+          ...(options.scheme === "api_key_query"
+            ? { queryAuth: { scheme: options.scheme, parameter: "api_key", key } }
+            : {}),
         },
         { operations },
       );
@@ -608,9 +622,7 @@ function schemeConnector(options: SchemeOptions): SourceConnector {
 
     override check() {
       const path =
-        options.secretInUrl === true || options.scheme === "api_key_query"
-          ? `/items?limit=1&key=${this.key}`
-          : "/items?limit=1";
+        options.secretInUrl === true ? `/items?limit=1&key=${this.key}` : "/items?limit=1";
 
       return this.prove(path, secret);
     }

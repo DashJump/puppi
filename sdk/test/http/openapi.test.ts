@@ -444,6 +444,82 @@ const arrayRule = {
   next: { header: "link", rel: "next" },
 } as const satisfies PageRule;
 
+describe("OpenAPI query credentials", () => {
+  const definition = defineConnector({
+    type: "geocoding",
+    docs: "https://developers.google.com/maps/documentation/geocoding/requests-geocoding",
+    configSchema: {},
+    secretFields: ["maps_key"],
+    auth: { scheme: "api_key_query", parameter: "key", secret: "maps_key" },
+    apiVersions: ["v1"],
+    defaultApiVersion: "v1",
+    defaultBaseUrl: "https://maps.googleapis.com",
+  });
+  const key = "private+&= value";
+  function client(fetch: typeof globalThis.fetch, value = key) {
+    return new Probe(
+      {},
+      { fetch },
+      ...openApiClientOptions(
+        definition,
+        {},
+        { maps_key: value },
+        {
+          locate: { method: "get", path: "/maps/api/geocode/json", query: ["address"] },
+        },
+      ),
+    );
+  }
+
+  it("sends one encoded binding key alongside the address, only to the configured origin", async () => {
+    const calls: URL[] = [];
+    const fetchImpl = (async (input) => {
+      calls.push(new URL(String(input)));
+      return json({});
+    }) as typeof fetch;
+    const api = client(fetchImpl);
+    await api.read("locate", { query: { address: "New York", key: "wrong" } });
+    await client(fetchImpl, "").read("locate");
+    await expect(api.read("locate", { base: "https://other.test" })).rejects.toThrow(/origin/);
+    expect(calls.map(String)).toEqual([
+      "https://maps.googleapis.com/maps/api/geocode/json?address=New+York&key=private%2B%26%3D+value",
+      "https://maps.googleapis.com/maps/api/geocode/json",
+    ]);
+  });
+
+  it("keeps echoed keys out of checkpoints and authenticates the next page", async () => {
+    const calls: string[][] = [];
+    const api = client((async (input) => {
+      const url = new URL(String(input));
+      calls.push(url.searchParams.getAll("key"));
+      if (calls.length > 1) return json([{ id: "b" }]);
+      url.searchParams.set("page", "2");
+      return json([{ id: "a" }], { link: `<${url}>; rel="next"` });
+    }) as typeof fetch);
+    const pages = api.walk("locate", arrayRule);
+    expect((await pages.next()).value.cursor).toBe(
+      "https://maps.googleapis.com/maps/api/geocode/json?page=2",
+    );
+    await pages.next();
+    expect(calls).toEqual([[key], [key]]);
+  });
+
+  it.each([400, 404, 200, "network"] as const)(
+    "does not expose an echoed credential on %s",
+    async (status) => {
+      const api = client((async (input) => {
+        if (status === "network") throw new Error(String(input));
+        return new Response(String(input), { status, statusText: key });
+      }) as typeof fetch);
+      const error = await api.read("locate").catch((err: Error) => err);
+      expect(error).toBeInstanceOf(Error);
+      expect(String(error)).not.toContain("private");
+      expect(error).not.toHaveProperty("cause");
+      if (status === 400) expect(error).toMatchObject({ status: 400 });
+    },
+  );
+});
+
 function listProbe(
   fetchImpl: typeof fetch,
   operations: Record<string, { method: "get"; path: string; query: string[] }>,

@@ -63,9 +63,6 @@ const SECRET = "conformance-secret-7f3a";
 /** Stand-in username for basic auth. Distinct from `SECRET`, so a swapped pair fails. */
 const BASIC_USER = "conformance-user@example.test";
 
-/** Why `api_key_query` does not run the credential checks. */
-const QUERY_SKIP = "api_key_query waits until secrets are redacted from URLs";
-
 interface Walkable {
   check(): Promise<{ ok: boolean; reason?: string; message?: string }>;
   close?(): Promise<void>;
@@ -128,7 +125,9 @@ export async function runSourceConformance(
     [
       connector.auth.scheme === "client"
         ? "client credentials stay out of the URL"
-        : "the credential is a header from the secrets argument, never the URL",
+        : connector.auth.scheme === "api_key_query"
+          ? "the credential appears only in the declared query parameter"
+          : "the credential is a header from the secrets argument, never the URL",
       credential,
     ],
     ["every request carries a user agent", userAgent],
@@ -345,8 +344,23 @@ async function credential(source: Source): Promise<void> {
   if (!call) throw new Error("check made no request");
 
   source.checkOperation(call.url);
+  const auth = source.connector.auth;
+  if (auth.scheme === "api_key_query") {
+    const url = new URL(call.url);
+    const parameter = auth.parameter ?? "";
+    const values = url.searchParams.getAll(parameter);
+    if (values.length !== 1 || values[0] !== SECRET) {
+      throw new Error(`expected the secret once in query parameter ${parameter}`);
+    }
+    url.searchParams.delete(parameter);
+    assertSecretNotInUrl(url.href, source);
+    for (const value of call.headers.values()) {
+      if (value.includes(SECRET)) throw new Error("the query secret is also in a header");
+    }
+    return;
+  }
   assertSecretNotInUrl(call.url, source);
-  if (source.connector.auth.scheme !== "client") assertSchemeHeader(call.headers, source);
+  if (auth.scheme !== "client") assertSchemeHeader(call.headers, source);
 }
 
 /** The secret value, and a secret username, stay out of the URL. The Basic encoding does too. */
@@ -433,8 +447,6 @@ async function runCredential(
   if (!fields?.length) {
     return skipped(name, "no auth secret");
   }
-  if (connector.auth.scheme === "api_key_query") return skipped(name, QUERY_SKIP);
-
   return run(name, body);
 }
 
