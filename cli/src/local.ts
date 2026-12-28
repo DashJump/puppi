@@ -34,7 +34,6 @@ function bindingsFor(
   resolved: Resolved,
 ): Record<string, Binding> {
   const declared = new Map(resolved.bindings.map((binding) => [binding.name, binding]));
-  const secrets = new Map(resolved.secrets.map((secret) => [secret.name, secret.value]));
   const bindings: Record<string, Binding> = {};
 
   for (const { name } of reachedConnections(asset)) {
@@ -60,7 +59,7 @@ function bindingsFor(
       secrets: Object.fromEntries(
         Object.entries(binding.secret_refs).map(([field, secret]) => [
           field,
-          secrets.get(secret) ?? missingSecret(name, field, secret),
+          resolved.secret(secret) ?? missingSecret(name, field, secret),
         ]),
       ),
       mode: binding.mode,
@@ -140,9 +139,8 @@ function requireInputs(
 
 function localInput(options: {
   asset: ManifestAsset;
-  manifest: Manifest;
   bundlePath: string;
-  resolved: Resolved;
+  bindings: Record<string, Binding>;
   inputs: Record<string, InputRef>;
   sample: number;
 }): LocalInput {
@@ -159,7 +157,7 @@ function localInput(options: {
     ),
     checkpoint: null,
     cursor_from: null,
-    bindings: bindingsFor(asset, options.manifest, options.resolved),
+    bindings: options.bindings,
     storage_connection: asset.storage.connection ?? null,
     connections: asset.connections ?? {},
     sample: options.sample,
@@ -309,6 +307,11 @@ async function localRunCommand(
   const entry = harnessEntry(dir);
   const { manifest, bundlePath } = await buildProject(dir);
   const asset = findAsset(manifest, key);
+  const bindings = bindingsFor(
+    asset,
+    manifest,
+    resolveBindings(await readBindings(dir), process.env),
+  );
   const from = flag(args, "inputs-from") ?? environment;
   const inputs = from && asset.deps.length > 0 ? await readInputs(api, from) : {};
 
@@ -316,9 +319,8 @@ async function localRunCommand(
 
   const input = localInput({
     asset,
-    manifest,
     bundlePath,
-    resolved: resolveBindings(await readBindings(dir), process.env),
+    bindings,
     inputs,
     sample,
   });

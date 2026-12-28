@@ -15,6 +15,8 @@ import { resolve } from "node:path";
 
 import type { Binding } from "@puppi/sdk/protocol";
 
+import { UsageError } from "./args.js";
+
 export const BINDINGS_FILE = "bindings.local.json";
 
 /** A literal, or `{ env, default }` read from the environment at setup time. */
@@ -41,13 +43,8 @@ export interface ResolvedBinding {
   mode: Binding["mode"];
 }
 
-export interface ResolvedSecret {
-  name: string;
-  value: string;
-}
-
 export interface Resolved {
-  secrets: ResolvedSecret[];
+  secret(name: string): string | undefined;
   bindings: ResolvedBinding[];
 }
 
@@ -70,10 +67,10 @@ export async function readBindings(dir: string): Promise<BindingsFile> {
  */
 export function resolveBindings(file: BindingsFile, env: NodeJS.ProcessEnv): Resolved {
   return {
-    secrets: Object.entries(file.secrets ?? {}).map(([name, value]) => ({
-      name,
-      value: String(resolveValue(value, env)),
-    })),
+    secret(name) {
+      if (!file.secrets || !Object.hasOwn(file.secrets, name)) return undefined;
+      return String(resolveValue(file.secrets[name], env, name));
+    },
     bindings: Object.entries(file.bindings).map(([name, binding]) => ({
       name,
       config: Object.fromEntries(
@@ -89,12 +86,17 @@ export function resolveBindings(file: BindingsFile, env: NodeJS.ProcessEnv): Res
 }
 
 /** The declared default's type decides the variable's: `{ env: "PGPORT", default: 5432 }` is a number. */
-function resolveValue(value: ValueSource, env: NodeJS.ProcessEnv): unknown {
+function resolveValue(value: ValueSource, env: NodeJS.ProcessEnv, secret?: string): unknown {
   if (typeof value !== "object" || value === null || !("env" in value)) return value;
 
   const spec = value as { env: string; default?: unknown };
   const fromEnv = env[spec.env];
 
+  if (secret !== undefined && fromEnv === undefined && spec.default === undefined) {
+    throw new UsageError(
+      `Secret "${secret}" requires environment variable ${spec.env}, which is not set.`,
+    );
+  }
   if (fromEnv === undefined) return spec.default;
 
   return typeof spec.default === "number" ? Number(fromEnv) : fromEnv;
