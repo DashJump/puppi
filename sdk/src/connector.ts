@@ -29,6 +29,8 @@ export function connectorScaffold(type: string, sdkVersion: string): Record<stri
 }
 
 function assertConnectorType(type: string): void {
+  if (type === "http") throw new Error('connector type "http" is reserved');
+
   if (!TYPE_NAME.test(type)) {
     throw new Error(
       `connector type ${JSON.stringify(type)} is not a connection type name: ` +

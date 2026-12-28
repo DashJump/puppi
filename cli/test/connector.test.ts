@@ -92,6 +92,12 @@ describe("puppi connector new", () => {
     expect(existsSync(resolve("vendors/acme/package.json"))).toBe(false);
   });
 
+  it("refuses the reserved http name even with an explicit directory", async () => {
+    expect(await scaffold("http", "custom")).toBe(2);
+    expect(stderr).toContain('"http" is reserved');
+    expect(existsSync(join(project, "custom"))).toBe(false);
+  });
+
   it("refuses a name that is not a connection type name, and a second write", async () => {
     expect(await scaffold("Stripe")).toBe(2);
     expect(stderr).toContain("connection type name");
