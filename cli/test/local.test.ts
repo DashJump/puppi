@@ -172,6 +172,7 @@ beforeEach(async () => {
 afterEach(async () => {
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
+  vi.unstubAllEnvs();
   delete process.env["PUPPI_ENV"];
   if (dir) await rm(dir, { recursive: true, force: true });
 });
@@ -196,6 +197,24 @@ describe("the payload", () => {
 
     expect(await run("core/enriched")).toBe(0);
     expect(Object.keys(sent().bindings).sort()).toEqual(["enrichment", "warehouse"]);
+  });
+
+  it("uses the default or environment value and ignores unused secrets", async () => {
+    vi.stubEnv("TEST_WAREHOUSE_PASSWORD", undefined);
+    vi.stubEnv("TEST_UNUSED_TOKEN", undefined);
+    await project({
+      bindings: BOUND.bindings,
+      secrets: {
+        warehouse_password: { env: "TEST_WAREHOUSE_PASSWORD", default: "fallback" },
+        unused: { env: "TEST_UNUSED_TOKEN" },
+      },
+    });
+
+    expect(await run("stripe/customers")).toBe(0);
+    expect(sent().bindings).toMatchObject({ warehouse: { secrets: { password: "fallback" } } });
+    vi.stubEnv("TEST_WAREHOUSE_PASSWORD", "override");
+    expect(await run("stripe/customers")).toBe(0);
+    expect(sent().bindings).toMatchObject({ warehouse: { secrets: { password: "override" } } });
   });
 
   it("has no storage connection when the asset names none", async () => {
@@ -326,6 +345,23 @@ describe("what it refuses before spawning anything", () => {
     expect(stderr).toMatch(
       /reaches connection "warehouse", which bindings.local.json does not bind/,
     );
+  });
+
+  it("names the secret and unset variable before starting the producer", async () => {
+    vi.stubEnv("TEST_WAREHOUSE_PASSWORD", undefined);
+    await project({
+      bindings: BOUND.bindings,
+      secrets: { warehouse_password: { env: "TEST_WAREHOUSE_PASSWORD" } },
+    });
+
+    expect(await run("stripe/customers")).toBe(2);
+    expect(stderr).toContain("warehouse_password");
+    expect(stderr).toContain("TEST_WAREHOUSE_PASSWORD");
+    const calls: EngineCall[] = [];
+    stubEngine({}, calls);
+    expect(await run("core/customer", "--inputs-from", "prod")).toBe(2);
+    expect(calls).toEqual([]);
+    expect(payloads).toEqual([]);
   });
 
   it("says which secret is missing when a binding refers to one that is not there", async () => {
