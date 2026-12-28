@@ -629,8 +629,6 @@ describe("puppi status", () => {
         { id: "env-staging", name: "staging" },
       ],
       "GET /environments/staging/assets": [asset({ latest: staged })],
-      "GET /environments/prod/assets": [asset()],
-      "GET /environments/default/assets": [asset()],
     });
 
     expect(await status("status", "--run", "r9")).toBe(1);

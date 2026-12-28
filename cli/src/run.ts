@@ -391,9 +391,9 @@ interface StatusResult {
 }
 
 /**
- * `puppi status`: the last run, or the one named by `--run`. A named run is
- * read with its own environment's assets, whatever `--env` says, so rows,
- * materializations and checks describe that run.
+ * `puppi status` reports the last run, or the run named by `--run`. For a
+ * named run it reads the assets of that run's environment, whatever `--env`
+ * says, so rows, materializations and checks describe that run.
  */
 async function statusCommand(
   api: Api,
@@ -410,7 +410,10 @@ async function statusCommand(
   return done({ environment: owner, run: settled, assets: after }, exitCode(settled, after));
 }
 
-/** The name of the environment a run belongs to. Asset routes take the name, runs carry the id. */
+/**
+ * Returns the name of the run's environment. A run carries the environment
+ * id, and asset routes take the name.
+ */
 async function environmentOf(api: Api, settled: Run): Promise<string> {
   const environments = await api.get<Environment[]>("/environments");
   const owner = environments.find((env) => env.id === settled.environment_id);
