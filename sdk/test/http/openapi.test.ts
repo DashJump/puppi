@@ -472,16 +472,16 @@ describe("OpenAPI query credentials", () => {
   }
 
   it("sends one encoded binding key alongside the address, only to the configured origin", async () => {
-    const calls: URL[] = [];
-    const fetchImpl = (async (input) => {
-      calls.push(new URL(String(input)));
+    const calls: string[] = [];
+    const fetchImpl: typeof fetch = async (input) => {
+      calls.push(new Request(input).url);
       return json({});
-    }) as typeof fetch;
+    };
     const api = client(fetchImpl);
     await api.read("locate", { query: { address: "New York", key: "wrong" } });
     await client(fetchImpl, "").read("locate");
     await expect(api.read("locate", { base: "https://other.test" })).rejects.toThrow(/origin/);
-    expect(calls.map(String)).toEqual([
+    expect(calls).toEqual([
       "https://maps.googleapis.com/maps/api/geocode/json?address=New+York&key=private%2B%26%3D+value",
       "https://maps.googleapis.com/maps/api/geocode/json",
     ]);
@@ -489,13 +489,13 @@ describe("OpenAPI query credentials", () => {
 
   it("keeps echoed keys out of checkpoints and authenticates the next page", async () => {
     const calls: string[][] = [];
-    const api = client((async (input) => {
-      const url = new URL(String(input));
+    const api = client(async (input) => {
+      const url = new URL(new Request(input).url);
       calls.push(url.searchParams.getAll("key"));
       if (calls.length > 1) return json([{ id: "b" }]);
       url.searchParams.set("page", "2");
-      return json([{ id: "a" }], { link: `<${url}>; rel="next"` });
-    }) as typeof fetch);
+      return json([{ id: "a" }], { link: `<${url.href}>; rel="next"` });
+    });
     const pages = api.walk("locate", arrayRule);
     expect((await pages.next()).value.cursor).toBe(
       "https://maps.googleapis.com/maps/api/geocode/json?page=2",
@@ -507,13 +507,14 @@ describe("OpenAPI query credentials", () => {
   it.each([400, 404, 200, "network"] as const)(
     "does not expose an echoed credential on %s",
     async (status) => {
-      const api = client((async (input) => {
-        if (status === "network") throw new Error(String(input));
-        return new Response(String(input), { status, statusText: key });
-      }) as typeof fetch);
+      const api = client(async (input) => {
+        const url = new Request(input).url;
+        if (status === "network") throw new Error(url);
+        return new Response(url, { status, statusText: key });
+      });
       const error = await api.read("locate").catch((err: Error) => err);
-      expect(error).toBeInstanceOf(Error);
-      expect(String(error)).not.toContain("private");
+      if (!(error instanceof Error)) throw new Error("expected the request to fail");
+      expect(error.message).not.toContain("private");
       expect(error).not.toHaveProperty("cause");
       if (status === 400) expect(error).toMatchObject({ status: 400 });
     },
