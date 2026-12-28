@@ -275,6 +275,30 @@ describe("runSourceConformance", () => {
     ]);
   });
 
+  it("checks client-managed secrets for leaks in URLs and errors", async () => {
+    const source = connector({ secretInUrl: true });
+    const custom = {
+      ...source,
+      default: { ...source.default, auth: { scheme: "client" }, secretFields: ["salt", "api_key"] },
+    };
+
+    expect(await failures(custom)).toEqual([
+      "client credentials stay out of the URL",
+      "check throws on a 429 and a 503, naming the status, not the secret",
+    ]);
+  });
+
+  it("rejects extra secrets for a built-in API key header", async () => {
+    const source = schemeConnector({ scheme: "api_key_header" });
+
+    expect(
+      await failures({
+        ...source,
+        default: { ...source.default, secretFields: ["api_key", "extra"] },
+      }),
+    ).toEqual(["secretFields names what auth reads"]);
+  });
+
   it("names a check that reports every credential as fine", async () => {
     // It never sends a request, so it proves nothing about the key either.
     expect(await failures(connector({ swallowsRefusals: true }))).toEqual([

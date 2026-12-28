@@ -15,7 +15,7 @@ Every request sends three headers, and `X-Auth-Date` is the unix time in seconds
 | `Authorization` | `sha1(apiKey + apiSecret + X-Auth-Date)` as lowercase hex |
 | `User-Agent` | `puppi-adapter-podcast-index/0.1 (...)` |
 
-The connector names one secret, `api_key`, because that is the value sent as `X-Auth-Key`. `api_secret` is never sent. The client still reads it from the binding. Add both `secret_refs`. Both resolved values are passed to the client.
+Add both `api_key` and `api_secret` to `secret_refs`. The client uses `api_secret` to sign requests and never sends it to Podcast Index.
 
 ```json
 {
