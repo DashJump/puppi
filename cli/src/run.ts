@@ -8,6 +8,7 @@ import {
   type Api,
   type Asset,
   type Attempt,
+  type Environment,
   type Materialization,
   type Run,
   envPath,
@@ -389,7 +390,11 @@ interface StatusResult {
   assets: Asset[];
 }
 
-/** `puppi status`: the last run, or the one named by `--run`. */
+/**
+ * `puppi status`: the last run, or the one named by `--run`. A named run is
+ * read with its own environment's assets, whatever `--env` says, so rows,
+ * materializations and checks describe that run.
+ */
 async function statusCommand(
   api: Api,
   environment: string,
@@ -399,9 +404,24 @@ async function statusCommand(
 
   if (!settled) return done({ environment, run: null, assets: [] });
 
-  const after = await assets(api, environment);
+  const owner = runId ? await environmentOf(api, settled) : environment;
+  const after = await assets(api, owner);
 
-  return done({ environment, run: settled, assets: after }, exitCode(settled, after));
+  return done({ environment: owner, run: settled, assets: after }, exitCode(settled, after));
+}
+
+/** The name of the environment a run belongs to. Asset routes take the name, runs carry the id. */
+async function environmentOf(api: Api, settled: Run): Promise<string> {
+  const environments = await api.get<Environment[]>("/environments");
+  const owner = environments.find((env) => env.id === settled.environment_id);
+
+  if (!owner) {
+    throw new Error(
+      `run ${settled.id} belongs to environment ${settled.environment_id}, which is not in \`puppi env list\``,
+    );
+  }
+
+  return owner.name;
 }
 
 function renderStatus(result: StatusResult): void {
