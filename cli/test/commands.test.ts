@@ -78,6 +78,7 @@ const attempt = (over: Partial<Attempt> = {}): Attempt => ({
 
 const settledRun = (over: Partial<Run> = {}): Run => ({
   id: "r1",
+  environment_id: "env-prod",
   status: "success",
   plan: ["core/customer"],
   selection: [],
@@ -605,6 +606,49 @@ describe("puppi status", () => {
     expect((JSON.parse(stdout) as { run: { inserted_at: string } }).run.inserted_at).toBe(
       insertedAt,
     );
+  });
+
+  it.each([
+    ["--env prod", run],
+    ["no --env", (...argv: string[]) => main([...argv, "--engine-url", "http://engine:4000"])],
+  ])("reads --run's assets from the run's environment with %s", async (_label, status) => {
+    delete process.env["PUPPI_ENV"];
+    const staged = materialization({
+      id: "22222222-2222-2222-2222-222222222222",
+      stats: { row_count: 7, bytes: 10 },
+      quarantined: true,
+      checks: [
+        { kind: "not_null", name: "id_present", severity: "error", result: "fail", detail: null },
+      ],
+    });
+
+    engine({
+      "GET /runs/r9": settledRun({ id: "r9", environment_id: "env-staging" }),
+      "GET /environments": [
+        { id: "env-prod", name: "prod" },
+        { id: "env-staging", name: "staging" },
+      ],
+      "GET /environments/staging/assets": [asset({ latest: staged })],
+    });
+
+    expect(await status("status", "--run", "r9")).toBe(1);
+    expect(calls.map((call) => `${call.method} ${call.path}`)).toEqual([
+      "GET /runs/r9",
+      "GET /environments",
+      "GET /environments/staging/assets",
+    ]);
+    expect(stdout).toContain("kept 22222222");
+    expect(stdout).toContain("id_present error");
+    expect(stdout).toMatch(/core\/customer.*\b7\b/);
+    expect(stdout).toContain("quarantined, so `latest` did not move: core/customer");
+
+    stdout = "";
+    calls.length = 0;
+    expect(await status("status", "--run", "r9", "--json")).toBe(1);
+    expect(JSON.parse(stdout)).toMatchObject({
+      environment: "staging",
+      assets: [{ latest: { id: staged.id } }],
+    });
   });
 
   it("says so, and exits 0, when the environment has never run", async () => {

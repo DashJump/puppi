@@ -148,6 +148,7 @@ export type AttemptStatus =
 
 export interface Run {
   id: string;
+  environment_id: string;
   status: "queued" | "running" | "success" | "failed" | "cancelled";
   plan: string[];
   selection: string[];
