@@ -1,5 +1,5 @@
 import { type ChildProcess, spawn } from "node:child_process";
-import { createHash, generateKeyPairSync, sign, type KeyObject } from "node:crypto";
+import { createHash, generateKeyPairSync, randomBytes, sign, type KeyObject } from "node:crypto";
 import {
   chmodSync,
   existsSync,
@@ -18,6 +18,7 @@ import { createInterface } from "node:readline";
 import type { Duplex } from "node:stream";
 import { fileURLToPath } from "node:url";
 
+import { Client as PostgresAdapter } from "@puppi/adapter-postgres";
 import { signingPayload, type SigningSubject } from "@puppi/sdk";
 import { afterEach, describe, expect, it } from "vite-plus/test";
 import { WebSocket, WebSocketServer } from "ws";
@@ -144,6 +145,86 @@ describe("pool worker", () => {
     });
     expect(pool.downloads()).toBe(0);
   });
+
+  it.each(["standard", "strict"] as const)(
+    "a %s worker reports a postgres drop that a view blocks",
+    async (residency) => {
+      const key = keyPair();
+      const password = process.env["PGPASSWORD"] ?? "postgres";
+      const config = {
+        host: process.env["PGHOST"] ?? "127.0.0.1",
+        port: Number(process.env["PGPORT"] ?? 5432),
+        database: process.env["PGDATABASE"] ?? "postgres",
+        user: process.env["PGUSER"] ?? "postgres",
+      };
+      const prefix = `puppi_prod_${randomBytes(5).toString("hex")}`;
+      const blocked = `${prefix}.${TABLE}`;
+      const free = `${prefix}.other__12345678_abcdef01_e2`;
+      const admin = new PostgresAdapter(config, { password });
+      cleanups.push(async () => {
+        await admin.query(`drop schema if exists ${prefix} cascade`);
+        await admin.close();
+      });
+      await admin.query(`create schema ${prefix}`);
+      await admin.query(`create table ${blocked} (id int)`);
+      await admin.query(`create view ${prefix}.inside as select id from ${blocked}`);
+
+      const pool = await start({
+        residency,
+        trustedKeys: key.id,
+        secretFiles: { pg_password: `${password}\n` },
+      });
+      const digest = publish(pool, "claim-1", bundle(`await ctx.emit([{ id: 1 }]);`));
+      const frame = dropTables("attempt-1", digest, "claim-1", pool.root, [blocked, free]);
+      frame["binding"] = { type: "postgres", config, secrets: {}, mode: "live" };
+      frame["worker_secrets"] = { lake: { password: "pg_password" } };
+      frame["signatures"] = {
+        deployment: signedSubject({ kind: "deployment", bundle_digest: digest }, key),
+        environment: signedSubject(
+          { kind: "environment", name: "prod", storage_prefix: prefix },
+          key,
+        ),
+        bindings: {
+          lake: signedSubject(
+            {
+              kind: "binding",
+              name: "lake",
+              type: "postgres",
+              config,
+              secret_refs: { password: "pg_password" },
+              mode: "live",
+            },
+            key,
+          ),
+        },
+      };
+
+      pool.send(frame);
+      await pool.until("dropped", () => completes(pool, "attempt-1").length === 1);
+
+      const reason = "because other objects depend on it";
+      const reply = completes(pool, "attempt-1")[0];
+      const result = record(reply?.["result"]);
+      expect(result["dropped"]).toEqual([free]);
+      expect(result["failed"]).toEqual([{ storage_ref: blocked, message: expect.any(String) }]);
+
+      const message = String(record((result["failed"] as unknown[])[0])["message"]);
+      const kept = pool.stdout.filter((line) => line.includes(reason));
+      if (residency === "standard") {
+        expect(message).toContain(reason);
+        expect(reply?.["withheld"]).toBeUndefined();
+        expect(kept).toEqual([]);
+      } else {
+        expect(JSON.stringify(pool.frames)).not.toContain(reason);
+        expect(message).toBe("error kept on worker");
+        expect(reply?.["withheld"]).toEqual(["failed.0.message"]);
+        expect(kept.map((line) => record(JSON.parse(line))["withheld"])).toEqual([
+          { "failed.0.message": expect.stringContaining(reason) },
+        ]);
+      }
+    },
+    15_000,
+  );
 
   it("a worker that does not check signatures still refuses to drop another schema", async () => {
     const pool = await start();
