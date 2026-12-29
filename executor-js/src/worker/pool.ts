@@ -5,6 +5,7 @@ import { resolve } from "node:path";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
 
+import type { DropFailure } from "../drop-tables.js";
 import {
   assertValidLease,
   CANCEL_KILL_MS,
@@ -13,7 +14,7 @@ import {
   type Execution,
 } from "../protocol.js";
 import { DigestMismatch, openCache } from "./bundle-cache.js";
-import { redact, type Residency } from "./residency.js";
+import { redact, redactDropFailures, type Residency } from "./residency.js";
 import { createScratch, prepareRoot, removeScratch } from "./scratch.js";
 import { listSecretNames, scrub } from "./secrets.js";
 import {
@@ -718,7 +719,11 @@ async function onLine(state: State, attempt: Attempt, line: string): Promise<voi
     attempt.done = true;
     attempt.releasing = true;
 
-    if (!Array.isArray(frame.dropped) || !Array.isArray(frame.failed)) {
+    if (
+      !Array.isArray(frame.dropped) ||
+      !Array.isArray(frame.failed) ||
+      !frame.failed.every(isDropFailure)
+    ) {
       complete(state, attempt.attemptId, attempt.fence, 0, {
         event: "error",
         class: "retryable",
@@ -727,12 +732,24 @@ async function onLine(state: State, attempt: Attempt, line: string): Promise<voi
       return;
     }
 
+    const redaction = redactDropFailures(frame.failed, state.config.residency);
+
+    if (redaction.fields.length > 0) {
+      write(state, {
+        run_id: attempt.runId,
+        attempt_id: attempt.attemptId,
+        asset_key: attempt.assetKey,
+        withheld: redaction.text,
+      });
+    }
+
     send(state, {
       message: "complete",
       attempt_id: attempt.attemptId,
       fence: attempt.fence,
       last_seq: 0,
-      result: { message: "dropped", dropped: frame.dropped, failed: frame.failed },
+      result: { message: "dropped", dropped: frame.dropped, failed: redaction.failed },
+      ...(redaction.fields.length > 0 ? { withheld: redaction.fields } : {}),
     });
     return;
   }
@@ -1212,6 +1229,14 @@ function isEvent(value: unknown): value is ExecutorEvent {
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function isDropFailure(value: unknown): value is DropFailure {
+  return (
+    isRecord(value) &&
+    typeof value["storage_ref"] === "string" &&
+    typeof value["message"] === "string"
+  );
 }
 
 function parseFrame(text: string): Record<string, unknown> | null {

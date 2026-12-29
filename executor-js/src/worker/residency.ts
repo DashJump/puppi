@@ -1,3 +1,4 @@
+import type { DropFailure } from "../drop-tables.js";
 import type { ExecutorEvent, LogsEvent, ResultEvent, SpanEvent } from "../protocol.js";
 
 export type Residency = "standard" | "strict";
@@ -40,6 +41,31 @@ export function redact(event: ExecutorEvent, residency: Residency): Redaction {
     default:
       return { event, fields: [], text: {} };
   }
+}
+
+/**
+ * Withholds each failed drop's storage error in `strict`. The storage ref
+ * stays, so the next sweep can retry it. The engine logs the message as the
+ * reason a drop failed, so a fixed text replaces it.
+ */
+export function redactDropFailures(
+  failures: DropFailure[],
+  residency: Residency,
+): { failed: DropFailure[]; fields: string[]; text: Record<string, string> } {
+  if (residency === "standard") return { failed: failures, fields: [], text: {} };
+
+  const fields: string[] = [];
+  const text: Record<string, string> = {};
+  const failed = failures.map(({ storage_ref, message }, index) => {
+    if (message === "") return { storage_ref, message };
+
+    const field = `failed.${index}.message`;
+    fields.push(field);
+    text[field] = message;
+    return { storage_ref, message: "error kept on worker" };
+  });
+
+  return { failed, fields, text };
 }
 
 function redactLogs(event: LogsEvent): Redaction {
