@@ -2,8 +2,23 @@ import { mkdirSync } from "node:fs";
 import { resolve } from "node:path";
 import { constants, DatabaseSync, type SQLInputValue } from "node:sqlite";
 
-import { baseType, isPageKey, PAGE_MARK, parseStorageRef, RowDigest } from "@puppi/adapter-storage";
-import { type Destination, read, type Row, write, type WriteResult } from "@puppi/sdk";
+import {
+  baseType,
+  isPageKey,
+  PAGE_MARK,
+  parseStorageRef,
+  RowDigest,
+  withColumns,
+} from "@puppi/adapter-storage";
+import {
+  type Destination,
+  read,
+  type Row,
+  type Rows,
+  write,
+  type WriteOptions,
+  type WriteResult,
+} from "@puppi/sdk";
 
 export { default } from "./define.js";
 
@@ -23,6 +38,14 @@ function columnType(type: string): string {
     // TEXT affinity keeps JSON numbers and quoted strings distinct until read.
     case "json":
       return "JSON TEXT";
+    // SQLite has no exact type for these. The name keeps the type for a read,
+    // and TEXT affinity keeps every digit.
+    case "decimal":
+    case "timestamptz":
+    case "timestamp":
+    case "date":
+    case "uuid":
+      return `${baseType(type).toUpperCase()} TEXT`;
     default:
       return "TEXT";
   }
@@ -79,9 +102,13 @@ export class Client implements Destination {
   }
 
   @write
-  async write(storageRef: string, rows: Row[] | AsyncIterable<Row[]>): Promise<WriteResult> {
+  async write(
+    storageRef: string,
+    rows: Row[] | AsyncIterable<Row[]>,
+    options: WriteOptions = {},
+  ): Promise<WriteResult> {
     const target = this.table(storageRef);
-    const digest = new RowDigest();
+    const digest = new RowDigest(options.columns);
     if (Array.isArray(rows)) {
       digest.add(rows);
       this.replace(target, digest, rows);
@@ -141,14 +168,14 @@ export class Client implements Destination {
   }
 
   @read
-  async query(sql: string, params: unknown[] = []): Promise<Row[]> {
+  async query(sql: string, params: unknown[] = []): Promise<Rows> {
     this.db.setAuthorizer((action) =>
       reads.has(action) ? constants.SQLITE_OK : constants.SQLITE_DENY,
     );
     try {
       const statement = this.db.prepare(sql);
       const columns = statement.columns();
-      return statement.all(...params.map(parameter)).map((row): Row => {
+      const rows = statement.all(...params.map(parameter)).map((row): Row => {
         const result: Row = row;
         for (const { name, type } of columns) {
           const value = row[name];
@@ -159,13 +186,19 @@ export class Client implements Destination {
         }
         return result;
       });
+      return withColumns(
+        rows,
+        columns.flatMap(({ name, type }) =>
+          type?.endsWith(" TEXT") ? [{ name, type: type.slice(0, -5).toLowerCase() }] : [],
+        ),
+      );
     } finally {
       this.db.setAuthorizer(null);
     }
   }
 
   @read
-  async read(storageRef: string): Promise<Row[]> {
+  async read(storageRef: string): Promise<Rows> {
     return this.query(`SELECT * FROM ${this.table(storageRef)}`);
   }
 
