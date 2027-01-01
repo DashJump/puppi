@@ -1,4 +1,5 @@
 import {
+  type Column,
   isTransient,
   type ObjectStorage,
   type Row,
@@ -14,6 +15,7 @@ import { AdapterPool } from "./pool.js";
 import { produce } from "./produce.js";
 import type { ErrorEvent, ExecutorEvent, ExecutorInput, ResultEvent } from "./protocol.js";
 import { CheckShim, Shim, storageBinding } from "./shim/ctx.js";
+import { datesToText } from "./shim/iso-dates.js";
 import type { StagedPage } from "./shim/pages.js";
 import { assertCursor } from "./shim/positions.js";
 import { Spool } from "./shim/spool.js";
@@ -140,13 +142,14 @@ export async function execute(
       bytes: null as number | null,
     };
     pages = shim.stagedPages();
+    const columns = shim.columns;
     let checkRows: Row[] = [];
     const written = await spans.span(
       "adapter_write",
       async () => {
         // A large output was spooled to disk; stream it, and read it back only for checks.
         if (!append && spool.onDisk) {
-          const result = await table.write(ref, spool.batches());
+          const result = await table.write(ref, spool.batches(), { columns });
           wrote.rows = result.stats.row_count;
           wrote.bytes = result.stats.bytes;
           checkRows = hasCustomChecks(declaration) ? await table.read(ref) : [];
@@ -157,7 +160,7 @@ export async function execute(
           const rows = [...spool.inMemory(), ...finished.tail];
           wrote.rows = rows.length;
           checkRows = rows;
-          const result = await table.write(ref, rows);
+          const result = await table.write(ref, rows, { columns });
           wrote.bytes = result.stats.bytes;
           return result;
         }
@@ -166,8 +169,10 @@ export async function execute(
         // or reassembling over the same ref, is how a retry lost rows.
         const result =
           pages.length > 0 || finished.tail.length > 0
-            ? await table.write(ref, pageBatches(table, pages, finished.tail))
-            : await table.write(ref, spool.onDisk ? spool.batches() : spool.inMemory());
+            ? await table.write(ref, pageBatches(table, pages, finished.tail, columns), { columns })
+            : await table.write(ref, spool.onDisk ? spool.batches() : spool.inMemory(), {
+                columns,
+              });
 
         wrote.rows = result.stats.row_count;
         wrote.bytes = result.stats.bytes;
@@ -349,10 +354,11 @@ function pageBatches(
   adapter: TableStorage,
   pages: readonly StagedPage[],
   tail: readonly Row[],
+  columns: readonly Column[],
 ): AsyncIterable<Row[]> {
   return {
     [Symbol.asyncIterator](): AsyncGenerator<Row[]> {
-      return readPages(adapter, pages, tail);
+      return readPages(adapter, pages, tail, columns);
     },
   };
 }
@@ -361,8 +367,9 @@ async function* readPages(
   adapter: TableStorage,
   pages: readonly StagedPage[],
   tail: readonly Row[],
+  columns: readonly Column[],
 ): AsyncGenerator<Row[]> {
-  for (const page of pages) yield await adapter.read(page.ref);
+  for (const page of pages) yield datesToText(await adapter.read(page.ref), columns);
   if (tail.length > 0) yield [...tail];
 }
 

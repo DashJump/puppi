@@ -6,8 +6,8 @@
  * `runSourceConformance` is the same idea for an HTTP source.
  */
 
-import { contentHash, deriveSchema } from "@puppi/adapter-storage";
-import type { Row, TableStorage } from "@puppi/sdk";
+import { columnsOf, contentHash, deriveSchema } from "@puppi/adapter-storage";
+import type { Column, Row, TableStorage } from "@puppi/sdk";
 
 import { type ConformanceCheck, equal, run } from "./report.js";
 
@@ -51,6 +51,27 @@ const ROWS: Row[] = [
   { id: "c", n: null, f: null, ok: null, tags: null, nothing: null },
 ];
 
+const TYPED: Row[] = [
+  {
+    id: "a",
+    total: "1234567890.12345",
+    at: "2026-12-31 23:59:59.123456+00",
+    local: "2026-03-29 02:30:00.000001",
+    day: "2026-12-01",
+    ref: "a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11",
+    never: null,
+  },
+  { id: "b", total: null, at: null, local: null, day: null, ref: null, never: null },
+];
+const TYPED_COLUMNS: Column[] = [
+  { name: "total", type: "decimal" },
+  { name: "at", type: "timestamptz" },
+  { name: "local", type: "timestamp" },
+  { name: "day", type: "date" },
+  { name: "ref", type: "uuid" },
+  { name: "never", type: "timestamptz" },
+];
+
 export async function runStorageConformance(
   options: ConformanceOptions,
 ): Promise<ConformanceCheck[]> {
@@ -61,6 +82,7 @@ export async function runStorageConformance(
     await context.check("write reports the row count and the observed schema", writeResult),
   );
   checks.push(await context.check("read returns what was written, type for type", roundTrip));
+  checks.push(await context.check("decimals, dates and uuids read back as the same text", typed));
   checks.push(await context.check("an empty row set is still a materialization", emptyRowSet));
   checks.push(
     await context.whenDigest("the digest is order-insensitive and duplicate-sensitive", digest),
@@ -170,6 +192,24 @@ async function roundTrip(context: Context): Promise<void> {
   await context.adapter.write(ref, ROWS);
   // Row order is the adapter's business; the rows themselves are not.
   equal(sorted(await context.adapter.read(ref)), sorted(ROWS), "read returned different rows");
+}
+
+async function typed(context: Context): Promise<void> {
+  const ref = context.ref("typed");
+  const written = await context.adapter.write(ref, TYPED, { columns: TYPED_COLUMNS });
+  const rows = await context.adapter.read(ref);
+
+  equal(sorted(rows), sorted(TYPED), "read returned different text");
+
+  // An adapter may ignore the types, but then it must not report them.
+  if (!written.observed_schema.some((column) => column.type.startsWith("timestamptz"))) return;
+
+  equal(
+    written.observed_schema,
+    deriveSchema(TYPED, TYPED_COLUMNS),
+    "observed_schema names the types the write was given",
+  );
+  equal(columnsOf(rows) ?? null, TYPED_COLUMNS, "read lost the types observed_schema reported");
 }
 
 async function emptyRowSet(context: Context): Promise<void> {

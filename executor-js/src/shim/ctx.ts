@@ -1,3 +1,4 @@
+import { columnsOf } from "@puppi/adapter-storage";
 import type {
   StorageAdapter,
   TableStorage,
@@ -5,13 +6,16 @@ import type {
   AssetKey,
   CheckCtx,
   ConnectionClient,
+  Column,
   ConnectionName,
   Ctx,
+  EmitOptions,
   FileRef,
   LogLevel,
   ProcessPagesOptions,
   ProcessPagesResult,
   Row,
+  Rows,
   TableRef,
   Telemetry,
 } from "@puppi/sdk";
@@ -121,6 +125,11 @@ export class Shim implements Ctx {
     return this.pages.checkpointState;
   }
 
+  /** Types the emitted batches and stored pages carried. Complete once `finish` resolves. */
+  get columns(): readonly Column[] {
+    return this.pages.columns;
+  }
+
   /** The last cursor whose page write completed during this attempt. */
   get cursorTo(): string | null {
     return this.pageWalk.cursorTo;
@@ -161,12 +170,12 @@ export class Shim implements Ctx {
   readonly query = async <T extends Row = Row>(
     sql: string,
     params: unknown[] = [],
-  ): Promise<{ rows: T[] }> => {
+  ): Promise<{ rows: Rows<T> }> => {
     const attributes = { connection: this.attempt.storage_connection, rows: 0 };
     const rows = await this.spans.span(
       "query",
       async () => {
-        const result = (await (this.adapter as TableStorage).query(sql, params)) as T[];
+        const result = (await (this.adapter as TableStorage).query(sql, params)) as Rows<T>;
         attributes.rows = result.length;
         return result;
       },
@@ -195,7 +204,7 @@ export class Shim implements Ctx {
   };
 
   /** No validation here: a throw would hide the contract failure. */
-  readonly emit = async (rows: Row[]): Promise<void> => {
+  readonly emit = async (rows: Rows, options: EmitOptions = {}): Promise<void> => {
     if (this.mode === "read_only") {
       throw new TerminalError(
         `${this.attempt.asset_key} cannot emit: its storage binding is read_only`,
@@ -205,6 +214,8 @@ export class Shim implements Ctx {
     if (this.fileBody) {
       throw new TerminalError(`${this.attempt.asset_key} called both ctx.emit and ctx.emitFile`);
     }
+
+    this.pages.declare(options.columns ?? columnsOf(rows));
 
     // One span per batch. An append page that already has a checkpoint is
     // stored before this resolves, which is what makes `checkpoint` then
@@ -406,8 +417,8 @@ export class CheckShim implements CheckCtx {
   readonly query = async <T extends Row = Row>(
     sql: string,
     params: unknown[] = [],
-  ): Promise<{ rows: T[] }> => {
-    return { rows: (await (this.adapter as TableStorage).query(sql, params)) as T[] };
+  ): Promise<{ rows: Rows<T> }> => {
+    return { rows: (await (this.adapter as TableStorage).query(sql, params)) as Rows<T> };
   };
 
   readonly log = (message: string, level: LogLevel = "info"): void => {

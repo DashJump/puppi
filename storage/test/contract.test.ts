@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { contentHash, deriveSchema } from "../src/index.js";
+import { columnsOf, contentHash, deriveSchema, mergeColumns, withColumns } from "../src/index.js";
 
 /**
  * The content digest backs "did this full_refresh source actually change?".
@@ -68,5 +68,74 @@ describe("deriveSchema", () => {
   it("is empty for no rows and for rows with no columns", () => {
     expect(deriveSchema([])).toEqual([]);
     expect(deriveSchema([{}, {}])).toEqual([]);
+  });
+});
+
+describe("declared column types", () => {
+  const columns = [
+    { name: "total", type: "decimal" },
+    { name: "at", type: "timestamptz" },
+  ];
+
+  it("win over the guess, also for a column with no values", () => {
+    expect(deriveSchema([{ id: 1, total: "1.10", at: null }], columns)).toEqual([
+      { name: "id", type: "integer" },
+      { name: "total", type: "decimal" },
+      { name: "at", type: "timestamptz|null" },
+    ]);
+  });
+
+  it("do not add a column the rows lack", () => {
+    expect(deriveSchema([{ id: 1 }], columns)).toEqual([{ name: "id", type: "integer" }]);
+    expect(deriveSchema([], columns)).toEqual([]);
+  });
+
+  it.each([
+    ["decimal", ["0", "-1.50", "NaN", "-Infinity"], [1, "1e5", "", "+1"]],
+    [
+      "timestamptz",
+      ["2026-01-02 03:04:05.123456+00", "0044-03-15 12:00:00+00 BC", "infinity"],
+      ["2026-01-02 03:04:05+02", "2026-01-02T03:04:05Z", "2026-01-02 03:04:05.10+00", new Date(0)],
+    ],
+    ["timestamp", ["2026-01-02 03:04:05"], ["2026-01-02 03:04:05+00", "2026-01-02"]],
+    ["date", ["2026-01-02", "12026-01-02"], ["2026-01-02 00:00:00", "02.01.2026"]],
+    [
+      "uuid",
+      ["a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11"],
+      ["A0EEBC99-9C0B-4EF8-BB6D-6BB9BD380A11", "a0eebc999c0b4ef8bb6d6bb9bd380a11"],
+    ],
+    ["integer", [1, "9007199254740993"], [1.5, "x"]],
+  ])("accept one form of %s and name the column for any other", (type, valid, invalid) => {
+    const declared = [{ name: "c", type }];
+
+    for (const value of valid) {
+      expect(deriveSchema([{ c: value }], declared)).toEqual(declared);
+    }
+
+    for (const value of invalid) {
+      expect(() => deriveSchema([{ c: value }], declared)).toThrow(`column c is ${type}, but`);
+    }
+  });
+
+  it("refuse an unknown name and a second type for one column", () => {
+    expect(() => mergeColumns([], [{ name: "c", type: "money" }])).toThrow(
+      /^column c has unknown type money; the types are string, .*uuid$/,
+    );
+    expect(() => mergeColumns(columns, [{ name: "at", type: "date" }])).toThrow(
+      "column at is timestamptz in one batch and date in another",
+    );
+    expect(mergeColumns(columns, [{ name: "at", type: "timestamptz|null" }])).toEqual(columns);
+  });
+
+  it("ride on a result without showing up in it", () => {
+    const rows = withColumns([{ total: "1" }], [...columns, { name: "n", type: "integer" }]);
+
+    expect(columnsOf(rows)).toEqual(columns);
+    expect(Object.keys(rows)).toEqual(["0"]);
+    expect(columnsOf(rows.map((row) => row))).toBeUndefined();
+  });
+
+  it("are not read from an array that lists its header names", () => {
+    expect(columnsOf(Object.assign([{ a: "1" }], { columns: ["a"] }))).toBeUndefined();
   });
 });

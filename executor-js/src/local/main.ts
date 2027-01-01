@@ -67,7 +67,7 @@ async function runLocal(input: LocalInput): Promise<LocalResultEvent> {
     }
 
     const rows = shim.collect();
-    const observed = deriveSchema(rows);
+    const observed = deriveSchema(rows, shim.columns);
     const declared = declaration.schema?.columns ?? null;
     const checked = await check(declaration, rows, adapter);
 

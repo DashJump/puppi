@@ -1,12 +1,19 @@
 import { createHash } from "node:crypto";
 
-import { isPageKey, pageKeyFor, pageStorageRef } from "@puppi/adapter-storage";
+import {
+  columnsOf,
+  isPageKey,
+  mergeColumns,
+  pageKeyFor,
+  pageStorageRef,
+} from "@puppi/adapter-storage";
 import { isExpiredPageToken } from "@puppi/sdk";
-import type { Row, TableStorage } from "@puppi/sdk";
+import type { Column, Row, TableStorage } from "@puppi/sdk";
 
 import { TerminalError } from "../errors.js";
 import type { ExecutorEvent } from "../protocol.js";
 import type { TelemetryShim } from "../telemetry.js";
+import { datesToIso, datesToText } from "./iso-dates.js";
 import { assertCheckpoint } from "./positions.js";
 
 /** Page list carried in the engine checkpoint. The producer does not see it. */
@@ -42,6 +49,13 @@ export class Pages {
    * the watermark cursor is not in this set and is kept.
    */
   private boundary: Set<string> | null = null;
+  private types: readonly Column[] = [];
+  /**
+   * Pages an earlier attempt stored, until this one reads or replaces them.
+   * The checkpoint holds only each page's key and ref, so the column types
+   * have to come from the stored page.
+   */
+  private readonly unread: Set<string>;
 
   constructor(
     checkpoint: Record<string, unknown> | null,
@@ -55,6 +69,16 @@ export class Pages {
   ) {
     this.pages = readPageList(checkpoint);
     this.currentCheckpoint = stripPages(checkpoint);
+    this.unread = new Set(this.pages.map((page) => page.ref));
+  }
+
+  get columns(): readonly Column[] {
+    return this.types;
+  }
+
+  /** Merges a batch's column types. Throws when one contradicts an earlier batch. */
+  declare(columns: readonly Column[] | undefined): void {
+    if (columns) this.types = mergeColumns(this.types, columns);
   }
 
   get state(): Record<string, unknown> | null {
@@ -134,6 +158,8 @@ export class Pages {
     await this.settle();
 
     if (!this.staging) return [];
+
+    for (const ref of this.unread) await this.readPage(ref);
 
     return this.pageRows.splice(0, this.pageRows.length);
   }
@@ -239,7 +265,7 @@ export class Pages {
 
     if (!seen || seen.size === 0) return rows;
 
-    return rows.filter((row) => !seen.has(rowHash(row)));
+    return rows.filter((row) => !staged(row, seen, this.types));
   }
 
   /** True when the pending checkpoint names the last staged page. */
@@ -256,10 +282,19 @@ export class Pages {
     const seen = new Set<string>();
 
     for (const page of this.pages) {
-      for (const row of await this.adapter.read(page.ref)) seen.add(rowHash(row));
+      for (const row of await this.readPage(page.ref)) seen.add(rowHash(row));
     }
 
     this.boundary = seen;
+  }
+
+  private async readPage(ref: string): Promise<Row[]> {
+    const rows = await this.adapter.read(ref);
+
+    this.unread.delete(ref);
+    this.declare(columnsOf(rows));
+
+    return rows;
   }
 
   private hold(state: Record<string, unknown>): void {
@@ -335,11 +370,12 @@ export class Pages {
     // A restarted walk may seal a token already stored. Keep that page and
     // append only rows it did not already have.
     const writing =
-      this.pageTokenDropped && existing ? await mergeSlot(this.adapter, existing.ref, rows) : rows;
+      this.pageTokenDropped && existing ? await this.mergeSlot(existing.ref, rows) : rows;
     // `publish` checks again, after this write. Reject the producer
     // checkpoint first so an oversized cursor never becomes a page object.
     assertCheckpoint(stripPages(state) ?? {});
-    await this.adapter.write(ref, writing);
+    await this.adapter.write(ref, writing, { columns: this.types });
+    this.unread.delete(ref);
     this.pages = nextPages;
 
     try {
@@ -351,6 +387,20 @@ export class Pages {
 
     this.walkSlots.add(key);
   }
+
+  /** Stored rows stay. `incoming` contributes only rows the slot did not have. */
+  private async mergeSlot(ref: string, incoming: readonly Row[]): Promise<Row[]> {
+    const prior = await this.readPage(ref);
+    const seen = new Set(prior.map((row) => rowHash(row)));
+    const extra = incoming.filter((row) => !staged(row, seen, this.types));
+
+    return [...datesToText(prior, this.types), ...extra];
+  }
+}
+
+/** A page stored before columns had types holds ISO dates, so a row can match in either form. */
+function staged(row: Row, seen: ReadonlySet<string>, columns: readonly Column[]): boolean {
+  return seen.has(rowHash(row)) || seen.has(rowHash(datesToIso(row, columns)));
 }
 
 function stripPages(state: Record<string, unknown> | null): Record<string, unknown> | null {
@@ -394,19 +444,6 @@ function rowHash(row: Row): string {
 
 function rowKey(row: Row): string {
   return JSON.stringify(sortValue(row));
-}
-
-/** Stored rows stay. `incoming` contributes only rows the slot did not have. */
-async function mergeSlot(
-  adapter: TableStorage,
-  ref: string,
-  incoming: readonly Row[],
-): Promise<Row[]> {
-  const prior = await adapter.read(ref);
-  const seen = new Set(prior.map((row) => rowHash(row)));
-  const extra = incoming.filter((row) => !seen.has(rowHash(row)));
-
-  return extra.length === 0 ? prior : [...prior, ...extra];
 }
 
 function sortValue(value: unknown): unknown {

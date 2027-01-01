@@ -4,13 +4,18 @@
  * The digest, page keys, and Parquet bytes live in `@puppi/adapter-storage`.
  */
 
-import type { Row } from "./types.js";
+import type { Row, Rows } from "./types.js";
 
 export type { Row };
 
 export interface Column {
   name: string;
   type: string;
+}
+
+export interface WriteOptions {
+  /** Types known before the write. A column left out is typed from its values. */
+  columns?: readonly Column[];
 }
 
 export interface WriteResult {
@@ -55,11 +60,19 @@ export interface TableStorage extends MaterializationDrop {
    * iterated twice (schema, then the bytes). A crash before the replace
    * finishes leaves the previous object in place.
    */
-  write(storageRef: string, rows: Row[] | AsyncIterable<Row[]>): Promise<WriteResult>;
-  /** Direction `@read`. Reads a materialization back; how a destination re-emits its upstream. */
-  read(storageRef: string): Promise<Row[]>;
+  write(
+    storageRef: string,
+    rows: Row[] | AsyncIterable<Row[]>,
+    options?: WriteOptions,
+  ): Promise<WriteResult>;
+  /**
+   * Direction `@read`. Reads a materialization back; how a destination
+   * re-emits its upstream. The array's `columns` are the types `write` was
+   * given, and dates, timestamps and uuids are the same text.
+   */
+  read(storageRef: string): Promise<Rows>;
   /** Direction `@read`. Backs `ctx.query()`; rejects on a storage that runs no queries. */
-  query(sql: string, params?: unknown[]): Promise<Row[]>;
+  query(sql: string, params?: unknown[]): Promise<Rows>;
   /** Lifecycle. No direction. */
   close(): Promise<void>;
 }

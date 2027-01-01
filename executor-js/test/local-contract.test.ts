@@ -46,6 +46,22 @@ describe("the contract's type rule", () => {
     expect(verdict("string", "null")[0]).toBe("fail");
   });
 
+  it("keeps string and json contracts that held before a type had a name", () => {
+    for (const type of ["timestamptz", "timestamp", "date"]) {
+      expect(verdict("string", type)[0]).toBe("pass");
+      expect(verdict("json", type)[0]).toBe("pass");
+      expect(verdict(type, "string")[0]).toBe("fail");
+    }
+
+    for (const type of ["decimal", "uuid"]) {
+      expect(verdict("string", type)[0]).toBe("pass");
+      expect(verdict("json", type)[0]).toBe("fail");
+    }
+
+    expect(verdict("float", "decimal")[0]).toBe("fail");
+    expect(verdict("string", "decimal|null")[0]).toBe("fail");
+  });
+
   it("fails a missing column and a different base type", () => {
     expect(evaluateContract([{ name: "c", type: "string" }], [])).toEqual({
       result: "fail",

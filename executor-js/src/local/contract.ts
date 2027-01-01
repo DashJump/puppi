@@ -31,6 +31,12 @@ function problem(column: Column, observed: Map<string, string>): string | null {
   return `${column.name}: declared ${column.type}, observed ${found}`;
 }
 
+/** A contract written from the types of untyped rows declares a date `json`, and still holds. */
+const DATES = new Set(["timestamptz", "timestamp", "date"]);
+
+/** Types whose values are strings, so a `string` contract still holds. */
+const TEXT = new Set([...DATES, "decimal", "uuid"]);
+
 interface Normalized {
   base: string;
   nullable: boolean;
@@ -44,7 +50,10 @@ function satisfies(declared: Normalized, observed: Normalized): boolean {
   // A float column whose values happen to be whole this run is observed as
   // `integer`, since the adapter observes types from values.
   const baseOk =
-    declared.base === observed.base || (declared.base === "float" && observed.base === "integer");
+    declared.base === observed.base ||
+    (declared.base === "float" && observed.base === "integer") ||
+    (declared.base === "string" && TEXT.has(observed.base)) ||
+    (declared.base === "json" && DATES.has(observed.base));
 
   return baseOk && (declared.nullable || !observed.nullable);
 }

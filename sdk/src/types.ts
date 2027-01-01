@@ -49,6 +49,21 @@ export interface AssetSchema {
 
 export type Row = Record<string, unknown>;
 
+/**
+ * Rows a connector returned. `columns` holds the types JavaScript values lose,
+ * such as `decimal`. It is on this array only: `.map()` and a spread drop it.
+ */
+export type Rows<T extends Row = Row> = T[] & { readonly columns?: readonly ColumnSchema[] };
+
+export interface EmitOptions {
+  /**
+   * Column types for these rows. Replaces the rows' own `columns`, so pass
+   * `{ columns: rows.columns }` after a `.map()`. A column left out is typed
+   * from its values.
+   */
+  columns?: readonly ColumnSchema[];
+}
+
 export type LogLevel = "debug" | "info" | "warn" | "error";
 
 /** Scalars only: telemetry carries facts about a run, never rows. */
@@ -189,7 +204,10 @@ export interface Ctx<Out extends Row = Row> {
    * `input()` is what declares a read.
    */
   // oxlint-disable-next-line typescript/no-unnecessary-type-parameters -- the caller names the row type
-  readonly query: <T extends Row = Row>(sql: string, params?: unknown[]) => Promise<{ rows: T[] }>;
+  readonly query: <T extends Row = Row>(
+    sql: string,
+    params?: unknown[],
+  ) => Promise<{ rows: Rows<T> }>;
 
   /**
    * Returns the client for a bound connection. Config and secrets stay
@@ -202,8 +220,11 @@ export interface Ctx<Out extends Row = Row> {
    *
    * Doesn't throw on bad rows. A bad row is stored but never becomes
    * `latest`, and the attempt reports it.
+   *
+   * Two batches that type one column differently fail the attempt, and so
+   * does a value that does not match its column's type.
    */
-  emit(rows: Out[]): Promise<void>;
+  emit(rows: Out[], options?: EmitOptions): Promise<void>;
 
   /**
    * Stores one object as this materialization. The stream is written to
@@ -276,7 +297,10 @@ export interface CheckCtx<Out extends Row = Row> {
   readonly rows: readonly Out[];
   readonly output: TableRef<Out>;
   // oxlint-disable-next-line typescript/no-unnecessary-type-parameters -- the caller names the row type
-  readonly query: <T extends Row = Row>(sql: string, params?: unknown[]) => Promise<{ rows: T[] }>;
+  readonly query: <T extends Row = Row>(
+    sql: string,
+    params?: unknown[],
+  ) => Promise<{ rows: Rows<T> }>;
   readonly log: (message: string, level?: LogLevel) => void;
 }
 

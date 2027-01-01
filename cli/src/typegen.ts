@@ -117,8 +117,9 @@ function rowType(asset: ManifestAsset): string {
 
 /**
  * The adapter's type vocabulary -> TypeScript. `string|null` is a union, an
- * integer or float is a `number`, and anything structured is `unknown` —
- * the contract records that a column is `json`, not what is inside it.
+ * integer or float is a `number`, a decimal, date or uuid is its exact text,
+ * and anything structured is `unknown` — the contract records that a column is
+ * `json`, not what is inside it.
  */
 function tsType(columnType: string): string {
   const parts = [
@@ -142,6 +143,11 @@ const SCALAR: Record<string, string> = {
   float: "number",
   number: "number",
   boolean: "boolean",
+  decimal: "string",
+  timestamptz: "string",
+  timestamp: "string",
+  date: "string",
+  uuid: "string",
   null: "null",
 };
 
