@@ -27,6 +27,10 @@ A write upserts one document per row. The document `_id` is the storage ref, the
 
 A row is one BSON document, so it cannot exceed 16 MiB.
 
+### Column types
+
+A `decimal`, `timestamptz`, `timestamp`, `date` or `uuid` value is a string that holds the exact text. Each document lists those types in its `columns` field, and `read` returns them. BSON's own types change some values: `Decimal128` holds 34 digits, and `Date` holds milliseconds.
+
 ### Atlas
 
 ```json

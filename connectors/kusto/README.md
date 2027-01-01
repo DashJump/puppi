@@ -55,6 +55,12 @@ const rows = await client.query(
 );
 ```
 
+## Column types
+
+A `uuid` column is a `guid`. A `decimal`, `timestamptz`, `timestamp` or `date` column is a `string` and holds the exact text. The types are JSON in the table's docstring, and `read` returns them in `columns`. `query` returns the text without the types. A missing value in one of these string columns is stored as `""`, because a Kusto string cannot be null, and `read` returns it as null.
+
+Kusto's other types change some values without an error. `decimal` stores `NaN` as null, drops trailing zeros and cuts digits past 34. `datetime` stores `infinity` and years past 9999 as null. Convert in KQL when every value fits: `todecimal(total)`.
+
 ## Permissions
 
 The app identity needs rights to create tables, create a JSON ingestion mapping, stream ingest, query, rename tables, and drop tables in that database.

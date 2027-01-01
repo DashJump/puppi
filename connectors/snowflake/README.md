@@ -67,5 +67,8 @@ Snowflake commits each DDL statement on its own, so the rows load into `<table>_
 | boolean | `BOOLEAN` | Boolean |
 | json | `VARIANT` | The JSON value |
 | string | `VARCHAR` | String |
+| decimal, timestamptz, timestamp, date, uuid | `VARCHAR`, with the type as the column's comment | The exact text, with the type in `columns` |
+
+Snowflake's own types change some values. `NUMBER` holds 38 digits at one scale and has no `NaN`, and the timestamp types have no `infinity`. `query()` returns the text without the types. Cast in SQL when every value fits: `total::NUMBER(20, 2)`.
 
 `stats.bytes` is `INFORMATION_SCHEMA.TABLES.BYTES`. Snowflake leaves that null until it records the size, and the adapter reports the null.

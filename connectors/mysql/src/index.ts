@@ -8,8 +8,18 @@ import {
   pageIndexRef,
   pageStorageRef,
   RowDigest,
+  withColumns,
 } from "@puppi/adapter-storage";
-import { type Column, type Destination, read, type Row, write, type WriteResult } from "@puppi/sdk";
+import {
+  type Column,
+  type Destination,
+  read,
+  type Row,
+  type Rows,
+  write,
+  type WriteOptions,
+  type WriteResult,
+} from "@puppi/sdk";
 import { createPool, type Pool, type PoolOptions } from "mysql2/promise";
 
 import connector from "./define.js";
@@ -93,6 +103,14 @@ function sqlType(declared: string): string {
       return "boolean";
     case "json":
       return "json";
+    // No MySQL type holds every value of these exactly. The comment keeps the
+    // type for `read`.
+    case "decimal":
+    case "timestamptz":
+    case "timestamp":
+    case "date":
+    case "uuid":
+      return `longtext COMMENT '${baseType(declared)}'`;
     default:
       return "longtext";
   }
@@ -397,10 +415,15 @@ class MysqlAdapter implements Destination {
    * twice: once for the schema, then again for the inserts.
    */
   @write
-  async write(storageRef: string, rows: Row[] | AsyncIterable<Row[]>): Promise<WriteResult> {
-    if (isAsyncBatches(rows)) return this.writeStream(storageRef, rows);
+  async write(
+    storageRef: string,
+    rows: Row[] | AsyncIterable<Row[]>,
+    options: WriteOptions = {},
+  ): Promise<WriteResult> {
+    const digest = new RowDigest(options.columns);
 
-    const digest = new RowDigest();
+    if (isAsyncBatches(rows)) return this.writeStream(storageRef, rows, digest);
+
     digest.add(rows);
 
     return this.replace(storageRef, digest, (target) =>
@@ -421,11 +444,16 @@ class MysqlAdapter implements Destination {
 
   /** Reads a table back, without `_puppi_row`. How a destination re-emits its upstream. */
   @read
-  async read(storageRef: string): Promise<Row[]> {
+  async read(storageRef: string): Promise<Rows> {
     const { schema, table } = parseStorageRef(storageRef);
     const rows = await this.query(`SELECT * FROM ${quote(schema)}.${quote(table)}`);
 
-    return rows.map(withoutRowId);
+    const columns = await this.query(
+      `SELECT column_name AS name, column_comment AS type FROM information_schema.columns WHERE table_schema = ? AND table_name = ? ORDER BY ordinal_position`,
+      [schema, table],
+    );
+
+    return withColumns(rows.map(withoutRowId), columns as unknown as Column[]);
   }
 
   /**
@@ -457,9 +485,11 @@ class MysqlAdapter implements Destination {
   }
 
   /** Schema pass is done. The swap commits the new table over the previous one. */
-  private async writeStream(storageRef: string, rows: AsyncIterable<Row[]>): Promise<WriteResult> {
-    const digest = new RowDigest();
-
+  private async writeStream(
+    storageRef: string,
+    rows: AsyncIterable<Row[]>,
+    digest: RowDigest,
+  ): Promise<WriteResult> {
     for await (const batch of rows) digest.add(batch);
 
     return this.replace(storageRef, digest, (target) =>

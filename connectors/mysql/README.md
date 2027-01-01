@@ -70,3 +70,9 @@ A storage ref is `<database>.<table>`. MySQL and MariaDB get `CREATE DATABASE IF
 A write builds a second table and swaps it in with `RENAME TABLE`. A failed write leaves the previous table. Each table has an auto-increment primary key `_puppi_row` so PlanetScale accepts it. `read` omits that column. `query` returns the columns the statement selects, and its placeholders are `?`.
 
 String columns are `LONGTEXT`. JSON columns come back parsed on MySQL 8, PlanetScale, and MariaDB 10.5 or newer. Two writes of the same table at once are not serialized. A sharded PlanetScale keyspace is not a target: the primary key is `AUTO_INCREMENT`.
+
+## Column types
+
+A `decimal`, `timestamptz`, `timestamp`, `date` or `uuid` column is `LONGTEXT` and holds the exact text. The type is the column's comment, and `read` returns it in `columns`. `query` returns the text without the types.
+
+MySQL's own types change some values. `DECIMAL` pads `10.50` to the column's scale, rounds digits past it and rejects `NaN`. `DATETIME(6)` rejects `infinity` and years past 9999. Cast in SQL when every value fits: `CAST(total AS DECIMAL(20, 2))`.

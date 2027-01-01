@@ -62,6 +62,33 @@ const TYPED: Row[] = [
     never: null,
   },
   { id: "b", total: null, at: null, local: null, day: null, ref: null, never: null },
+  {
+    id: "c",
+    total: "10.50",
+    at: "infinity",
+    local: "0044-03-15 12:00:00 BC",
+    day: "-infinity",
+    ref: "00000000-0000-0000-0000-000000000000",
+    never: null,
+  },
+  {
+    id: "d",
+    total: "NaN",
+    at: "12026-01-01 00:00:00+00",
+    local: "infinity",
+    day: "0001-01-01",
+    ref: null,
+    never: null,
+  },
+  {
+    id: "e",
+    total: `${"9".repeat(80)}.${"0".repeat(39)}1`,
+    at: null,
+    local: null,
+    day: null,
+    ref: null,
+    never: null,
+  },
 ];
 const TYPED_COLUMNS: Column[] = [
   { name: "total", type: "decimal" },
@@ -201,15 +228,18 @@ async function typed(context: Context): Promise<void> {
 
   equal(sorted(rows), sorted(TYPED), "read returned different text");
 
-  // An adapter may ignore the types, but then it must not report them.
-  if (!written.observed_schema.some((column) => column.type.startsWith("timestamptz"))) return;
-
   equal(
     written.observed_schema,
     deriveSchema(TYPED, TYPED_COLUMNS),
     "observed_schema names the types the write was given",
   );
   equal(columnsOf(rows) ?? null, TYPED_COLUMNS, "read lost the types observed_schema reported");
+
+  const copy = await context.adapter.write(context.ref("typed_copy"), rows, {
+    columns: columnsOf(rows) ?? [],
+  });
+
+  equal(copy.observed_schema, written.observed_schema, "a copy has another schema");
 }
 
 async function emptyRowSet(context: Context): Promise<void> {

@@ -8,6 +8,7 @@ import type { SnowflakeSession } from "../src/index.js";
 interface ColumnDef {
   name: string;
   type: string;
+  comment: string | undefined;
 }
 
 interface Table {
@@ -220,6 +221,14 @@ export class MemorySnowflake implements SnowflakeSession {
     const database = catalogDatabase(catalog);
     const schema = boundString(binds, 0);
 
+    if (catalog.at(-1) === "COLUMNS") {
+      const table = this.requireTable({ database, schema, table: boundString(binds, 1) });
+
+      return table.columns.flatMap(({ name, comment }) =>
+        comment === undefined ? [] : [{ name, type: comment }],
+      );
+    }
+
     if (lowered.includes('bytes as "bytes"')) {
       const table = this.tables.get(tableKey({ database, schema, table: boundString(binds, 1) }));
 
@@ -343,11 +352,12 @@ function parseColumns(body: string): ColumnDef[] {
   const columns: ColumnDef[] = [];
 
   for (const match of body.matchAll(
-    /"((?:[^"]|"")*)"\s+(NUMBER\(38,0\)|FLOAT|BOOLEAN|VARIANT|VARCHAR)/gi,
+    /"((?:[^"]|"")*)"\s+(NUMBER\(38,0\)|FLOAT|BOOLEAN|VARIANT|VARCHAR)(?:\s+COMMENT\s+'([^']*)')?/gi,
   )) {
     columns.push({
       name: (match[1] ?? "").replaceAll('""', '"'),
       type: (match[2] ?? "").toUpperCase(),
+      comment: match[3],
     });
   }
 

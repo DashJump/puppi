@@ -13,8 +13,19 @@ import {
   parseStorageRef,
   RowDigest,
   type StorageRef,
+  textColumns,
+  withColumns,
 } from "@puppi/adapter-storage";
-import { type Column, type Destination, read, type Row, write, type WriteResult } from "@puppi/sdk";
+import {
+  type Column,
+  type Destination,
+  read,
+  type Row,
+  type Rows,
+  write,
+  type WriteOptions,
+  type WriteResult,
+} from "@puppi/sdk";
 
 import connector from "./define.js";
 import {
@@ -67,10 +78,14 @@ export class Client implements Destination {
    * An async iterable is read twice: once for the schema, then again for the load.
    */
   @write
-  async write(storageRef: string, rows: Row[] | AsyncIterable<Row[]>): Promise<WriteResult> {
-    if (isAsyncBatches(rows)) return this.writeStream(storageRef, rows);
+  async write(
+    storageRef: string,
+    rows: Row[] | AsyncIterable<Row[]>,
+    options: WriteOptions = {},
+  ): Promise<WriteResult> {
+    const digest = new RowDigest(options.columns);
 
-    const digest = new RowDigest();
+    if (isAsyncBatches(rows)) return this.writeStream(storageRef, rows, digest);
 
     digest.add(rows);
 
@@ -79,8 +94,15 @@ export class Client implements Destination {
 
   /** Reads a table back. A missing table throws. */
   @read
-  async read(storageRef: string): Promise<Row[]> {
-    return this.settle(() => this.driver.read(this.dataset, tableId(parseStorageRef(storageRef))));
+  async read(storageRef: string): Promise<Rows> {
+    const table = tableId(parseStorageRef(storageRef));
+    const rows = await this.settle(() => this.driver.read(this.dataset, table));
+    const fields = await this.settle(() => this.driver.fields(this.dataset, table));
+
+    return withColumns(
+      rows,
+      fields.map(({ name, description = "" }) => ({ name, type: description })),
+    );
   }
 
   /** Runs standard SQL in the configured location. Positional parameters are `?`. */
@@ -129,9 +151,11 @@ export class Client implements Destination {
     await this.driver.close();
   }
 
-  private async writeStream(storageRef: string, rows: AsyncIterable<Row[]>): Promise<WriteResult> {
-    const digest = new RowDigest();
-
+  private async writeStream(
+    storageRef: string,
+    rows: AsyncIterable<Row[]>,
+    digest: RowDigest,
+  ): Promise<WriteResult> {
     for await (const batch of rows) digest.add(batch);
 
     return this.replace(storageRef, digest, rows);
@@ -203,8 +227,19 @@ export class Client implements Destination {
   }
 }
 
+/**
+ * No BigQuery type holds every value of a `textColumns` column exactly. It is
+ * a STRING, and the description keeps the type for `read`.
+ */
 function fieldOf(column: Column): Field {
-  return { name: column.name, type: bqType(column.type), mode: "NULLABLE" };
+  const [text] = textColumns([column]);
+
+  return {
+    name: column.name,
+    type: bqType(column.type),
+    mode: "NULLABLE",
+    ...(text ? { description: text.type } : {}),
+  };
 }
 
 function bqType(declared: string): string {

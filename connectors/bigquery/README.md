@@ -40,6 +40,8 @@ const rows = await client.query(
 
 An integer that fits in a safe JavaScript integer comes back as a number. A wider `INT64` comes back as a decimal string. JSON columns come back as parsed JSON. A `Date` written in a JSON column comes back as its ISO string.
 
+A `decimal`, `timestamptz`, `timestamp`, `date` or `uuid` column is a `STRING` and holds the exact text. The type is the column's description, and `read` returns it in `columns`. `query` returns the text without the types. BigQuery's own types change some values: `NUMERIC` and `BIGNUMERIC` drop trailing zeros and have no `NaN`, and `TIMESTAMP` stops at year 9999. Cast in SQL when every value fits: `CAST(total AS NUMERIC)`.
+
 An empty write creates the table with one column, `_empty` BOOL, and zero rows. The next write replaces that table.
 
 `drop` removes the table, a leftover commit marker, and append pages. A second drop is a no-op. `drop` with `{ pages: false }` leaves the pages. Reading a missing table throws, with `status` 404 when BigQuery reports that. A 429 or a 5xx keeps that numeric `status`.

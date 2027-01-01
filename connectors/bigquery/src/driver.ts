@@ -13,6 +13,7 @@ export interface Field {
   name: string;
   type: string;
   mode: "NULLABLE";
+  description?: string;
 }
 
 export interface LoadRequest {
@@ -29,6 +30,7 @@ export interface BigQueryDriver {
   load(dataset: string, table: string, request: LoadRequest): Promise<void>;
   replaceEmpty(dataset: string, table: string, fields: Field[], location: string): Promise<void>;
   read(dataset: string, table: string): Promise<Row[]>;
+  fields(dataset: string, table: string): Promise<Pick<Field, "name" | "description">[]>;
   bytes(dataset: string, table: string): Promise<number | null>;
   drop(dataset: string, table: string): Promise<void>;
   listTables(dataset: string): Promise<string[]>;
@@ -219,11 +221,7 @@ export class GoogleBigQueryDriver implements BigQueryDriver {
       sourceFormat: request.sourceFormat,
       writeDisposition: request.writeDisposition,
       schema: {
-        fields: request.fields.map((field) => ({
-          name: field.name,
-          type: field.type,
-          mode: field.mode,
-        })),
+        fields: request.fields,
       },
     };
     const handle = this.handle(dataset, table);
@@ -250,6 +248,15 @@ export class GoogleBigQueryDriver implements BigQueryDriver {
       const [rows] = await this.handle(dataset, table).getRows(ROW_OPTIONS);
 
       return rows as Row[];
+    });
+  }
+
+  async fields(dataset: string, table: string): Promise<Pick<Field, "name" | "description">[]> {
+    return settle(async () => {
+      const [metadata] = await this.handle(dataset, table).getMetadata();
+      const fields = (metadata.schema?.fields ?? []) as { name: string; description?: string }[];
+
+      return fields;
     });
   }
 

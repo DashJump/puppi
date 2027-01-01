@@ -36,6 +36,7 @@ export {
   deriveSchema,
   mergeColumns,
   RowDigest,
+  textColumns,
   withColumns,
 } from "./contract.js";
 export { isPageKey, PAGE_MARK, pageKeyFor } from "./pages.js";

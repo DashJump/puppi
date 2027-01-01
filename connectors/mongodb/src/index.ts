@@ -10,9 +10,11 @@ import {
   pageIndexRef,
   pageStorageRef,
   RowDigest,
+  textColumns,
+  withColumns,
 } from "@puppi/adapter-storage";
 import { read, write } from "@puppi/sdk";
-import type { Column, Destination, Row, WriteResult } from "@puppi/sdk";
+import type { Column, Destination, Row, Rows, WriteOptions, WriteResult } from "@puppi/sdk";
 import { BSON, MongoClient } from "mongodb";
 import type { MongoClientOptions } from "mongodb";
 
@@ -40,6 +42,8 @@ interface Stored {
   _id: string;
   gen: string;
   row: Row;
+  /** Types a BSON value does not keep. Set on every document, so a partial replace is still typed. */
+  columns?: Column[];
 }
 
 interface MongoReplace {
@@ -53,7 +57,7 @@ interface MongoReplace {
 export interface MongoCollection {
   bulkWrite(operations: readonly MongoReplace[]): Promise<unknown>;
   deleteMany(filter: { gen?: { $ne: string } }): Promise<unknown>;
-  find(): { toArray(): Promise<Array<{ row?: Row }>> };
+  find(): { toArray(): Promise<Array<{ row?: Row; columns?: Column[] }>> };
   drop(): Promise<boolean>;
 }
 
@@ -207,13 +211,18 @@ export class Client implements Destination {
    * write are deleted. An async iterable is read twice: schema, then the upserts.
    */
   @write
-  async write(storageRef: string, rows: Row[] | AsyncIterable<Row[]>): Promise<WriteResult> {
+  async write(
+    storageRef: string,
+    rows: Row[] | AsyncIterable<Row[]>,
+    options: WriteOptions = {},
+  ): Promise<WriteResult> {
     collectionName(storageRef);
 
-    if (isAsync(rows)) return this.writeStream(storageRef, rows);
+    const digest = new RowDigest(options.columns);
+
+    if (isAsync(rows)) return this.writeStream(storageRef, rows, digest);
 
     const normalized = rows.map(normalizeRow);
-    const digest = new RowDigest();
 
     digest.add(normalized);
 
@@ -231,7 +240,7 @@ export class Client implements Destination {
 
   /** Returns the rows in the collection, or throws when the collection does not exist. */
   @read
-  async read(storageRef: string): Promise<Row[]> {
+  async read(storageRef: string): Promise<Rows> {
     const name = collectionName(storageRef);
     const database = this.client.db(this.database);
     const found = await database.listCollections({ name }).toArray();
@@ -247,7 +256,7 @@ export class Client implements Destination {
       rows.push(structuredClone(doc.row));
     }
 
-    return rows;
+    return withColumns(rows, docs[0]?.columns ?? []);
   }
 
   /**
@@ -273,9 +282,11 @@ export class Client implements Destination {
     await this.client.close();
   }
 
-  private async writeStream(storageRef: string, rows: AsyncIterable<Row[]>): Promise<WriteResult> {
-    const digest = new RowDigest();
-
+  private async writeStream(
+    storageRef: string,
+    rows: AsyncIterable<Row[]>,
+    digest: RowDigest,
+  ): Promise<WriteResult> {
     for await (const batch of rows) digest.add(batch.map(normalizeRow));
 
     return this.publish(storageRef, digest, rows);
@@ -290,16 +301,17 @@ export class Client implements Destination {
     const database = this.client.db(this.database);
     const collection = database.collection(name);
     const gen = digest.hash();
+    const columns = textColumns(digest.schema());
     let bytes = 0;
 
     if (digest.count === 0) {
       await ensureCollection(database, name);
       await collection.deleteMany({});
     } else if (isRowArray(rows)) {
-      bytes = await upsertRows(collection, storageRef, gen, rows);
+      bytes = await upsertRows(collection, storageRef, gen, columns, rows);
       await collection.deleteMany({ gen: { $ne: gen } });
     } else {
-      bytes = await upsertRows(collection, storageRef, gen, flatten(rows));
+      bytes = await upsertRows(collection, storageRef, gen, columns, flatten(rows));
       await collection.deleteMany({ gen: { $ne: gen } });
     }
 
@@ -385,6 +397,7 @@ function normalizeRow(row: Row): Row {
 function storedDocument(
   storageRef: string,
   gen: string,
+  columns: Column[],
   row: Row,
   seen: Map<string, number>,
 ): Stored {
@@ -397,6 +410,7 @@ function storedDocument(
     _id: occurrence === 0 ? `${storageRef}:${hash}` : `${storageRef}:${hash}:${occurrence}`,
     gen,
     row,
+    ...(columns.length > 0 ? { columns } : {}),
   };
 }
 
@@ -404,6 +418,7 @@ async function upsertRows(
   collection: MongoCollection,
   storageRef: string,
   gen: string,
+  columns: Column[],
   rows: readonly Row[] | AsyncIterable<Row>,
 ): Promise<number> {
   let bytes = 0;
@@ -420,7 +435,7 @@ async function upsertRows(
   };
 
   const add = async (row: Row): Promise<void> => {
-    const stored = storedDocument(storageRef, gen, row, seen);
+    const stored = storedDocument(storageRef, gen, columns, row, seen);
 
     bytes += BSON.serialize(stored).byteLength;
     batch.push({
@@ -503,7 +518,7 @@ function openMongo(url: string, options: MongoClientOptions): MongoSession {
                 async toArray() {
                   const docs = await cursor.toArray();
 
-                  return docs.map((doc) => ({ row: field(doc, "row") }));
+                  return docs.map(({ row, columns }) => ({ row, ...(columns ? { columns } : {}) }));
                 },
               };
             },
@@ -525,12 +540,4 @@ function openMongo(url: string, options: MongoClientOptions): MongoSession {
       };
     },
   };
-}
-
-function field(doc: object, key: string): Row | undefined {
-  if (!Object.hasOwn(doc, key)) return undefined;
-
-  const value = (doc as Record<string, unknown>)[key];
-
-  return isRow(value) ? value : undefined;
 }

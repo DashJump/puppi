@@ -84,15 +84,20 @@ export function mergeColumns(known: readonly Column[], next: readonly Column[]):
   return [...merged.values()];
 }
 
+/** The columns whose values are text. A storage without such a type has to record it itself. */
+export function textColumns(columns: readonly Column[]): Column[] {
+  return columns
+    .map(({ name, type }) => ({ name, type: baseType(type) }))
+    .filter(({ type }) => Object.hasOwn(TEXT_FORMS, type));
+}
+
 /**
  * Attaches column types to rows a connector returns. Only the types whose
  * values are text are kept. The rest are typed from values on each write, so
  * an `integer` page and a `float` page still widen to `float`.
  */
 export function withColumns<T extends Row>(rows: T[], columns: readonly Column[]): Rows<T> {
-  const kept = columns
-    .map(({ name, type }) => ({ name, type: baseType(type) }))
-    .filter(({ type }) => Object.hasOwn(TEXT_FORMS, type));
+  const kept = textColumns(columns);
 
   if (kept.length > 0) Object.defineProperty(rows, "columns", { value: kept });
 

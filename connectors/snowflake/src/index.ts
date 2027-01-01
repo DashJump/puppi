@@ -8,8 +8,18 @@ import {
   pageIndexRef,
   pageStorageRef,
   RowDigest,
+  withColumns,
 } from "@puppi/adapter-storage";
-import { read, write, type Column, type Destination, type Row, type WriteResult } from "@puppi/sdk";
+import {
+  type Column,
+  type Destination,
+  read,
+  type Row,
+  type Rows,
+  write,
+  type WriteOptions,
+  type WriteResult,
+} from "@puppi/sdk";
 // CJS package: Node exposes the driver as the default export, not as named exports.
 import snowflake, { type Binds, type Connection } from "snowflake-sdk";
 
@@ -80,10 +90,15 @@ export class Client implements Destination {
    * once for the schema and once for the inserts.
    */
   @write
-  async write(storageRef: string, rows: Row[] | AsyncIterable<Row[]>): Promise<WriteResult> {
-    if (isAsyncBatches(rows)) return this.writeStream(storageRef, rows);
+  async write(
+    storageRef: string,
+    rows: Row[] | AsyncIterable<Row[]>,
+    options: WriteOptions = {},
+  ): Promise<WriteResult> {
+    const digest = new RowDigest(options.columns);
 
-    const digest = new RowDigest();
+    if (isAsyncBatches(rows)) return this.writeStream(storageRef, rows, digest);
+
     digest.add(rows);
 
     return this.replace(storageRef, digest, (target) =>
@@ -102,10 +117,16 @@ export class Client implements Destination {
 
   /** Reads the table `storageRef` names. */
   @read
-  async read(storageRef: string): Promise<Row[]> {
+  async read(storageRef: string): Promise<Rows> {
     const { schema, table } = parseStorageRef(storageRef);
 
-    return this.execute(`select * from ${qualify(this.database, schema, table)}`);
+    const rows = await this.execute(`select * from ${qualify(this.database, schema, table)}`);
+    const columns = await this.execute(
+      `select column_name as "name", comment as "type" from ${informationSchema(this.database, "COLUMNS")} where table_schema = ? and table_name = ? and comment is not null order by ordinal_position`,
+      [schema, table],
+    );
+
+    return withColumns(rows, columns as unknown as Column[]);
   }
 
   /**
@@ -144,9 +165,11 @@ export class Client implements Destination {
     if (session) await session.close();
   }
 
-  private async writeStream(storageRef: string, rows: AsyncIterable<Row[]>): Promise<WriteResult> {
-    const digest = new RowDigest();
-
+  private async writeStream(
+    storageRef: string,
+    rows: AsyncIterable<Row[]>,
+    digest: RowDigest,
+  ): Promise<WriteResult> {
     for await (const batch of rows) digest.add(batch);
 
     return this.replace(storageRef, digest, (target) =>
@@ -250,7 +273,7 @@ export class Client implements Destination {
 
   private async tableExists(schema: string, table: string): Promise<boolean> {
     const rows = await this.execute(
-      `select table_name as "name" from ${informationSchema(this.database)} where table_schema = ? and table_name = ?`,
+      `select table_name as "name" from ${informationSchema(this.database, "TABLES")} where table_schema = ? and table_name = ?`,
       [schema, table],
     );
 
@@ -259,7 +282,7 @@ export class Client implements Destination {
 
   private async relationBytes(schema: string, table: string): Promise<number | null> {
     const rows = await this.execute(
-      `select bytes as "bytes" from ${informationSchema(this.database)} where table_schema = ? and table_name = ?`,
+      `select bytes as "bytes" from ${informationSchema(this.database, "TABLES")} where table_schema = ? and table_name = ?`,
       [schema, table],
     );
     const bytes = rows[0]?.["bytes"];
@@ -270,7 +293,7 @@ export class Client implements Destination {
   private async siblingNames(schema: string, table: string): Promise<string[]> {
     const prefix = `${table}${PAGE_MARK}`;
     const found = await this.execute(
-      `select table_name as "name" from ${informationSchema(this.database)} where table_schema = ? and startswith(table_name, ?)`,
+      `select table_name as "name" from ${informationSchema(this.database, "TABLES")} where table_schema = ? and startswith(table_name, ?)`,
       [schema, prefix],
     );
 
@@ -463,10 +486,10 @@ function qualify(database: string | undefined, schema: string, table: string): s
   return `${qualifySchema(database, schema)}.${quote(table)}`;
 }
 
-function informationSchema(database: string | undefined): string {
+function informationSchema(database: string | undefined, view: "COLUMNS" | "TABLES"): string {
   return database === undefined
-    ? "INFORMATION_SCHEMA.TABLES"
-    : `${quote(database)}.INFORMATION_SCHEMA.TABLES`;
+    ? `INFORMATION_SCHEMA.${view}`
+    : `${quote(database)}.INFORMATION_SCHEMA.${view}`;
 }
 
 function sqlType(declared: string): string {
@@ -479,6 +502,14 @@ function sqlType(declared: string): string {
       return "BOOLEAN";
     case "json":
       return "VARIANT";
+    // NUMBER and the timestamp types round or reject some values, so the text is
+    // stored as it is. The comment keeps the type for `read`.
+    case "decimal":
+    case "timestamptz":
+    case "timestamp":
+    case "date":
+    case "uuid":
+      return `VARCHAR COMMENT '${baseType(declared)}'`;
     default:
       return "VARCHAR";
   }

@@ -168,6 +168,18 @@ function execute(
 
   if (
     sql ===
+    "SELECT column_name AS name, column_comment AS type FROM information_schema.columns WHERE table_schema = ? AND table_name = ? ORDER BY ordinal_position"
+  ) {
+    const table = mustTable(String(params[0]), String(params[1]));
+
+    return table.columns.map(({ name, sqlType }) => ({
+      name,
+      type: / COMMENT '(.*)'$/.exec(sqlType)?.[1] ?? "",
+    }));
+  }
+
+  if (
+    sql ===
     "SELECT COALESCE(data_length + index_length, 0) AS bytes FROM information_schema.tables WHERE table_schema = ? AND table_name = ?"
   ) {
     const table = databases.get(String(params[0]))?.get(String(params[1]));

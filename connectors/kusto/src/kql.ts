@@ -31,6 +31,8 @@ function kustoType(declared: string): string {
       return "bool";
     case "json":
       return "dynamic";
+    case "uuid":
+      return "guid";
     default:
       return "string";
   }
@@ -41,13 +43,25 @@ function jsonPath(name: string): string {
   return `$['${name.replaceAll("\\", "\\\\").replaceAll("'", "\\'")}']`;
 }
 
-export function createTable(name: string, columns: readonly Column[]): string {
+/**
+ * `text` are the columns whose values are text. Kusto's `decimal` and
+ * `datetime` change some of them without an error, so all but uuid are
+ * strings. The docstring keeps the types for `read`, and a rename keeps it.
+ */
+export function createTable(
+  name: string,
+  columns: readonly Column[],
+  text: readonly Column[],
+): string {
   const defs =
     columns.length === 0
       ? `${quoteIdent("_empty")}:bool`
       : columns.map((column) => `${quoteIdent(column.name)}:${kustoType(column.type)}`).join(", ");
 
-  return `.create table ${quoteIdent(name)} (${defs})`;
+  const properties =
+    text.length === 0 ? "" : ` with (docstring=${quoteString(JSON.stringify(text))})`;
+
+  return `.create table ${quoteIdent(name)} (${defs})${properties}`;
 }
 
 export function createMapping(name: string, columns: readonly Column[]): string {
@@ -75,6 +89,10 @@ export function swapTables(live: string, previous: string, incoming: string): st
 
 export function showTable(name: string): string {
   return `.show tables | where TableName == ${quoteString(name)} | project TableName`;
+}
+
+export function showDocString(name: string): string {
+  return `.show tables | where TableName == ${quoteString(name)} | project DocString`;
 }
 
 /** Page tables for one materialization, plus a hashed page index that the prefix misses. */
