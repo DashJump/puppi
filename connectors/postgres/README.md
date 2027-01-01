@@ -64,3 +64,27 @@ An empty `url`, `ssl`, or `ca` is unset. `puppi init` writes an empty string whe
 ```
 
 `warehouse_ca` is the Fly Postgres CA certificate. The connection checks the server certificate against that PEM and checks the server name. Leave `ssl` unset. The url may keep `sslmode=require`.
+
+## Column types
+
+`query()` and `read()` return these columns as text, because a JavaScript number or `Date` rounds them. The returned array names their types in `columns`, so `ctx.emit(rows)` creates the output table with the same types.
+
+| Postgres column | Value in a row | Type name | Output column |
+| --- | --- | --- | --- |
+| `numeric` | `"10.50"` | `decimal` | `numeric` |
+| `timestamptz` | `"2026-12-31 23:59:59.123456+00"`, always in UTC | `timestamptz` | `timestamptz` |
+| `timestamp` | `"2026-12-31 23:59:59.123456"` | `timestamp` | `timestamp` |
+| `date` | `"2026-12-31"` | `date` | `date` |
+| `uuid` | `"a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11"` | `uuid` | `uuid` |
+
+Every other column is typed from its values: whole numbers become `bigint`, other numbers `double precision`, and arrays and objects `jsonb`.
+
+`.map()` returns an array without `columns`. Pass them on to keep the types:
+
+```ts
+const rows = await ctx.connection("shop").query("select * from orders");
+
+await ctx.emit(rows.map((row) => ({ ...row, region: "eu" })), { columns: rows.columns });
+```
+
+An attempt fails and names the column when two batches give it different types, or when a value does not match its type. An `append` source keeps the types its earlier tables already have. Backfill it to retype them.

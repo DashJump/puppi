@@ -6,9 +6,19 @@ import {
   pageIndexRef,
   pageStorageRef,
   RowDigest,
+  withColumns,
 } from "@puppi/adapter-storage";
-import { type Column, type Destination, read, type Row, write, type WriteResult } from "@puppi/sdk";
-import { Pool, type PoolClient, type PoolConfig, types as pgTypes } from "pg";
+import {
+  type Column,
+  type Destination,
+  read,
+  type Row,
+  type Rows,
+  write,
+  type WriteOptions,
+  type WriteResult,
+} from "@puppi/sdk";
+import { Pool, type PoolClient, type PoolConfig, type QueryResult, types as pgTypes } from "pg";
 
 import connector from "./define.js";
 
@@ -20,14 +30,27 @@ const MAX_PARAMS = 65_535;
 /** The `int8` type oid: what this adapter writes an integer column as. */
 const INT8 = 20;
 
+/** Type oids whose JavaScript values do not say what the column was. */
+const COLUMN_TYPES = new Map([
+  [1082, "date"],
+  [1114, "timestamp"],
+  [1184, "timestamptz"],
+  [1700, "decimal"],
+  [2950, "uuid"],
+]);
+
 /**
  * pg hands `bigint` back as a string, which would turn an integer column
  * into a string one the moment a model or destination reads it. Parsed back
  * to a number while it is safe, so a materialization round-trips as written.
+ * pg's own date parsers return a `Date`, which drops microseconds and reads
+ * a `date` in the worker's time zone, so those columns stay text.
  */
 const TYPE_PARSERS = {
   getTypeParser(oid: number, format?: "text" | "binary"): (value: string) => unknown {
     if (oid === INT8 && format !== "binary") return parseInt8;
+    if (format !== "binary" && COLUMN_TYPES.get(oid) === "timestamptz") return utcText;
+    if (format !== "binary" && COLUMN_TYPES.has(oid)) return (value) => value;
 
     return pgTypes.getTypeParser(oid, format) as (value: string) => unknown;
   },
@@ -37,6 +60,54 @@ function parseInt8(value: string): number | string {
   const parsed = Number(value);
 
   return Number.isSafeInteger(parsed) ? parsed : value;
+}
+
+const ZONED =
+  /^(\d{4,})-(\d{2})-(\d{2}) (\d{2}):(\d{2}):(\d{2})(\.\d+)?([+-])(\d{2})(?::(\d{2}))?(?::(\d{2}))?( BC)?$/;
+
+/**
+ * A `timestamptz` in UTC. Postgres prints one in the session's time zone, so
+ * the same instant would otherwise differ between a source and a warehouse.
+ * Setting the session to UTC would change what the caller's SQL means.
+ */
+function utcText(value: string): string {
+  const match = ZONED.exec(value);
+
+  if (!match || value.endsWith("+00")) return value;
+
+  const [year, month, day, hour, minute, second] = match.slice(1, 7).map(Number);
+  const [zoneHour, zoneMinute, zoneSecond] = match.slice(9, 12).map((part) => Number(part ?? 0));
+  const offset = (zoneHour! * 3600 + zoneMinute! * 60 + zoneSecond!) * (match[8] === "-" ? -1 : 1);
+  const date = new Date(0);
+
+  // 1 BC is year 0.
+  date.setUTCFullYear(match[12] ? 1 - year! : year!, month! - 1, day);
+  date.setUTCHours(hour!, minute, second! - offset);
+
+  const utcYear = date.getUTCFullYear();
+  const text = date
+    .toISOString()
+    .replace(/^[+-]?\d+/, "")
+    .slice(0, 15)
+    .replace("T", " ");
+  const shown = String(utcYear > 0 ? utcYear : 1 - utcYear).padStart(4, "0");
+
+  return `${shown}${text}${match[7] ?? ""}+00${utcYear > 0 ? "" : " BC"}`;
+}
+
+/** `rows` is undefined for a statement list, which pg answers with an array of results. */
+function typedRows(result: QueryResult<Row>): Rows {
+  if (!result.rows) return result.rows;
+
+  // pg keeps the last of two columns with one name, so the last type wins too.
+  const types = new Map(
+    result.fields.map(({ name, dataTypeID }) => [name, COLUMN_TYPES.get(dataTypeID)]),
+  );
+  const columns = [...types].flatMap(([name, type]) =>
+    type === undefined ? [] : [{ name, type }],
+  );
+
+  return withColumns(result.rows, columns);
 }
 
 /** The row, column and result shapes are the storage base's, so every storage adapter reports one thing. */
@@ -92,6 +163,13 @@ function sqlType(declared: string): string {
       return "boolean";
     case "json":
       return "jsonb";
+    case "decimal":
+      return "numeric";
+    case "timestamptz":
+    case "timestamp":
+    case "date":
+    case "uuid":
+      return baseType(declared);
     default:
       return "text";
   }
@@ -268,10 +346,15 @@ export class PostgresAdapter implements Destination {
    * schema, then again inside the transaction for the inserts.
    */
   @write
-  async write(storageRef: string, rows: Row[] | AsyncIterable<Row[]>): Promise<WriteResult> {
-    if (isAsyncBatches(rows)) return this.writeStream(storageRef, rows);
+  async write(
+    storageRef: string,
+    rows: Row[] | AsyncIterable<Row[]>,
+    options: WriteOptions = {},
+  ): Promise<WriteResult> {
+    const digest = new RowDigest(options.columns);
 
-    const digest = new RowDigest();
+    if (isAsyncBatches(rows)) return this.writeStream(storageRef, rows, digest);
+
     digest.add(rows);
 
     return this.replace(storageRef, digest, (client, target) =>
@@ -281,21 +364,23 @@ export class PostgresAdapter implements Destination {
     );
   }
 
-  /** Runs the caller's SQL, which may read or write. Backs `ctx.query()`. */
+  /**
+   * Runs the caller's SQL, which may read or write. Backs `ctx.query()`.
+   * A `date`, `timestamp`, `timestamptz` or `numeric` is its exact text, with
+   * `timestamptz` in UTC. The array's `columns` name those types.
+   */
   @read
   @write
-  async query(sql: string, params: unknown[] = []): Promise<Row[]> {
-    const result = await this.pool.query<Row>(sql, params);
-    return result.rows;
+  async query(sql: string, params: unknown[] = []): Promise<Rows> {
+    return typedRows(await this.pool.query<Row>(sql, params));
   }
 
   /** Reads a table back; how a destination re-emits its upstream. */
   @read
-  async read(storageRef: string): Promise<Row[]> {
+  async read(storageRef: string): Promise<Rows> {
     const { schema, table } = parseStorageRef(storageRef);
-    const result = await this.pool.query<Row>(`select * from ${quote(schema)}.${quote(table)}`);
 
-    return result.rows;
+    return this.query(`select * from ${quote(schema)}.${quote(table)}`);
   }
 
   /**
@@ -329,9 +414,11 @@ export class PostgresAdapter implements Destination {
   }
 
   /** Schema pass is done. Drop, create and insert commit together. */
-  private async writeStream(storageRef: string, rows: AsyncIterable<Row[]>): Promise<WriteResult> {
-    const digest = new RowDigest();
-
+  private async writeStream(
+    storageRef: string,
+    rows: AsyncIterable<Row[]>,
+    digest: RowDigest,
+  ): Promise<WriteResult> {
     for await (const batch of rows) digest.add(batch);
 
     return this.replace(storageRef, digest, (client, target) =>
