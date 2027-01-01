@@ -447,6 +447,8 @@ function rowKey(row: Row): string {
 }
 
 function sortValue(value: unknown): unknown {
+  // MongoDB returns a stored `Date`. Every other storage returns its ISO text.
+  if (value instanceof Date) return value.toISOString();
   if (Array.isArray(value)) return value.map(sortValue);
 
   if (isRecord(value)) {

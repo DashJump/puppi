@@ -1,7 +1,7 @@
 /**
  * Resumes append pages that were stored when dates reached rows as `Date`.
- * Such a page holds `toISOString()` text at millisecond precision, and a
- * checkpoint outlives the deployment that wrote it.
+ * Such a page holds `toISOString()` text at millisecond precision, or a `Date`
+ * in MongoDB, and a checkpoint outlives the deployment that wrote it.
  */
 
 import type { Column, Row } from "@puppi/sdk";
@@ -28,7 +28,8 @@ function rewrite(
   const copy = { ...row };
 
   for (const { name, type } of columns) {
-    const value = row[name];
+    const stored = row[name];
+    const value = stored instanceof Date ? stored.toISOString() : stored;
 
     if (DATES.has(type) && typeof value === "string") copy[name] = convert(type, value);
   }

@@ -71,6 +71,23 @@ const DDL = [
   "shipped_at timestamp with time zone",
 ];
 
+/** `bson` is the filesystem returning a stored `Date` as a `Date`, which MongoDB does. */
+type Storage = "postgres" | "filesystem" | "bson";
+
+const BSON = `
+  const { filesystem } = storageAdapters;
+  const iso = /^\\d{4}-\\d{2}-\\d{2}T.*Z$/;
+  storageAdapters.filesystem = { ...filesystem, Client: class extends filesystem.Client {
+    async read(ref) {
+      const rows = await super.read(ref);
+      for (const row of rows) {
+        for (const [name, value] of Object.entries(row)) if (iso.test(value)) row[name] = new Date(value);
+      }
+      return rows;
+    }
+  } };
+`;
+
 beforeAll(async () => {
   process.env["TZ"] = "Asia/Jerusalem";
   await db.query(`drop schema if exists ${SCHEMA} cascade`);
@@ -97,7 +114,7 @@ afterAll(async () => {
   rmSync(root, { recursive: true, force: true });
 });
 
-describe.each(["postgres", "filesystem"] as const)("types stored in %s", (storage) => {
+describe.each<Storage>(["postgres", "filesystem", "bson"])("types stored in %s", (storage) => {
   it("reach the source output and the destination copy", async () => {
     const source = `${SCHEMA}.source_${storage}`;
     const copy = `${SCHEMA}.copy_${storage}`;
@@ -232,7 +249,7 @@ interface Options {
 }
 
 async function run(
-  storage: "postgres" | "filesystem",
+  storage: Storage,
   ref: string,
   body: string | null,
   options: Options = {},
@@ -245,7 +262,7 @@ async function run(
 }
 
 async function attempt(
-  storage: "postgres" | "filesystem",
+  storage: Storage,
   ref: string,
   body: string | null,
   options: Options = {},
@@ -256,7 +273,7 @@ async function attempt(
 }> {
   const shop = { type: "postgres", config, secrets, mode: "live" as const };
   const input: ExecutorInput = {
-    bundle_ref: bundle(ref, body, options.append === true),
+    bundle_ref: bundle(ref, body, options.append === true, storage),
     sdk_version: "0.2.0",
     asset_key: "shop/orders",
     partition: "",
@@ -289,7 +306,7 @@ async function attempt(
 }
 
 /** A null `body` is a destination that copies `shop/source`. */
-function bundle(ref: string, body: string | null, append: boolean): string {
+function bundle(ref: string, body: string | null, append: boolean, storage: Storage): string {
   const path = join(root, `${ref}-${Math.random()}.mjs`);
   const producer =
     body === null
@@ -303,7 +320,7 @@ function bundle(ref: string, body: string | null, append: boolean): string {
 
   writeFileSync(
     path,
-    bundleCarryingStorage(`export default {
+    bundleCarryingStorage(`${storage === "bson" ? BSON : ""}export default {
       adapters: {},
       assets: { "shop/orders": {
         key: "shop/orders", group: "default", visibility: "project", producer: "ts",
@@ -315,7 +332,7 @@ function bundle(ref: string, body: string | null, append: boolean): string {
   return path;
 }
 
-async function stored(storage: "postgres" | "filesystem", ref: string): Promise<Rows> {
+async function stored(storage: Storage, ref: string): Promise<Rows> {
   const rows = await (storage === "postgres" ? db : lake).read(ref);
 
   return rows.sort((left, right) => Number(left["id"]) - Number(right["id"]));
