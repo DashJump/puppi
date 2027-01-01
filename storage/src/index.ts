@@ -12,6 +12,7 @@ import { createHash } from "node:crypto";
 import { type Destination, read, type Row, write, type WriteResult } from "@puppi/sdk";
 
 import { RowDigest } from "./contract.js";
+import { indexedPageKeys, isAsyncBatches, writeResult } from "./helpers.js";
 import { isPageKey, PAGE_MARK } from "./pages.js";
 import {
   decodeParquet,
@@ -22,6 +23,7 @@ import {
 } from "./parquet.js";
 
 export { baseType, contentHash, deriveSchema, RowDigest } from "./contract.js";
+export { indexedPageKeys, isAsyncBatches, safeInteger, writeResult } from "./helpers.js";
 export { isPageKey, PAGE_MARK, pageKeyFor } from "./pages.js";
 export { decodeParquet, encodeParquet, SCHEMA_KEY, toArrayBuffer } from "./parquet.js";
 
@@ -98,6 +100,27 @@ export function pageIndexRef(storageRef: string): string {
  */
 export function commitStorageRef(storageRef: string): string {
   return siblingRef(storageRef, "__commit");
+}
+
+/** Tables `drop` removes for one materialization, including a leftover commit marker. */
+export function dropTables(
+  storageRef: string,
+  options?: {
+    pages?: boolean;
+    siblings?: readonly string[];
+    indexedPages?: readonly string[];
+  },
+): { schema: string; tables: string[] } {
+  const { prefix, name } = parseStorageRef(storageRef);
+  const tables = new Set<string>([name, parseStorageRef(commitStorageRef(storageRef)).name]);
+
+  if (options?.pages !== false) {
+    tables.add(parseStorageRef(pageIndexRef(storageRef)).name);
+    for (const sibling of options?.siblings ?? []) tables.add(sibling);
+    for (const page of options?.indexedPages ?? []) tables.add(page);
+  }
+
+  return { schema: prefix, tables: [...tables] };
 }
 
 const IDENT_MAX = 63;
@@ -212,15 +235,7 @@ export class ObjectStorageAdapter implements Destination {
   ): Promise<WriteResult> {
     await this.store.put(objectKey(storageRef), bytes);
 
-    return {
-      storage_ref: storageRef,
-      observed_schema: digest.schema(),
-      stats: {
-        row_count: digest.count,
-        bytes: bytes.byteLength,
-        content_hash: digest.hash(),
-      },
-    };
+    return writeResult(storageRef, digest, bytes.byteLength);
   }
 
   /**
@@ -249,11 +264,11 @@ export class ObjectStorageAdapter implements Destination {
     await Promise.all([...new Set([...listed, ...named])].map((key) => this.store.delete(key)));
   }
 
-  private async indexedPageKeys(storageRef: string): Promise<string[]> {
+  private async pageKeysFromIndex(storageRef: string): Promise<string[]> {
     try {
       const raw = (await this.read(pageIndexRef(storageRef)))[0]?.["keys"];
 
-      return typeof raw === "string" && raw !== "" ? raw.split(",").filter(isPageKey) : [];
+      return indexedPageKeys(raw);
     } catch (error) {
       if (error instanceof Error && error.message.startsWith("nothing at ")) return [];
       throw error;
@@ -262,15 +277,11 @@ export class ObjectStorageAdapter implements Destination {
 
   /** Pages named by the index, including names too long to share the prefix. */
   private async indexedPageObjects(storageRef: string): Promise<string[]> {
-    const keys = await this.indexedPageKeys(storageRef);
+    const keys = await this.pageKeysFromIndex(storageRef);
 
     return [
       ...keys.map((key) => objectKey(pageStorageRef(storageRef, key))),
       objectKey(pageIndexRef(storageRef)),
     ];
   }
-}
-
-function isAsyncBatches(rows: Row[] | AsyncIterable<Row[]>): rows is AsyncIterable<Row[]> {
-  return !Array.isArray(rows);
 }

@@ -3,10 +3,10 @@ import type { Row } from "@puppi/sdk";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vite-plus/test";
 
 import { Client } from "../src/index.js";
-import { failNextInserts, queries, reset, setMariaDbJson } from "./driver.js";
+import { failNextInserts, queries, reset, setMariaDbJson } from "./memory.js";
 
 vi.mock("mysql2/promise", async () => {
-  const driver = await import("./driver.js");
+  const driver = await import("./memory.js");
 
   return { createPool: driver.createPool };
 });
