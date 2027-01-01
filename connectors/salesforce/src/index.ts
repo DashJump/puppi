@@ -1,6 +1,6 @@
 /**
  * `@puppi/adapter-salesforce`: a source connector over the Salesforce REST
- * API. Auth is a bearer access token. The API version is a prefix of the
+ * API. Auth is the OAuth client credentials flow. The API version is a prefix of the
  * base URL (`/services/data/<version>`), from `api_version` or the default
  * in `define.ts`. The instance host comes from `base_url`. `accounts()`
  * walks a SOQL query.
@@ -13,6 +13,8 @@ import {
   OpenApiClient,
   openApiClientOptions,
   type PageArgs,
+  TerminalError,
+  type TokenRequest,
   trimSlash,
 } from "@puppi/sdk";
 
@@ -24,8 +26,6 @@ export type { Account };
 
 export default connector;
 
-const auth = connector.auth;
-
 export class Client extends OpenApiClient<Api> {
   constructor(
     config: Record<string, unknown>,
@@ -34,14 +34,18 @@ export class Client extends OpenApiClient<Api> {
   ) {
     const [defaults, openApi] = openApiClientOptions(connector, config, secrets, operations, {
       baseUrl: (version) => baseUrl(config, version),
+      token: clientCredentials(config, secrets),
     });
 
     super({ ...config, base_url: defaults.baseUrl }, options, defaults, openApi);
   }
 
-  /** `GET /services/data/<version>/query?q=SELECT+Id+FROM+Account+LIMIT+1` proves `access_token`. */
+  /** `GET /services/data/<version>/query?q=SELECT+Id+FROM+Account+LIMIT+1` proves the client credentials. */
   override check(): Promise<CredentialCheck> {
-    return this.prove("/query?q=SELECT+Id+FROM+Account+LIMIT+1", auth.secret);
+    return this.prove(
+      "/query?q=SELECT+Id+FROM+Account+LIMIT+1",
+      connector.secretFields.join(" and "),
+    );
   }
 
   /**
@@ -56,6 +60,25 @@ export class Client extends OpenApiClient<Api> {
       { cursor: args.cursor, query: { q: args.q } },
     );
   }
+}
+
+/** Salesforce refuses this grant on login.salesforce.com, so the exchange goes to the instance host. */
+function clientCredentials(
+  config: Record<string, unknown>,
+  secrets: Record<string, string>,
+): TokenRequest {
+  return {
+    url: `${trimSlash(String(config["base_url"]))}/services/oauth2/token`,
+    form: () => {
+      const { client_id, client_secret } = secrets;
+
+      if (!client_id || !client_secret) {
+        throw new TerminalError("salesforce requires client_id and client_secret");
+      }
+
+      return { grant_type: "client_credentials", client_id, client_secret };
+    },
+  };
 }
 
 /** Instance host plus `/services/data/<version>`. `base_url` is the host. */

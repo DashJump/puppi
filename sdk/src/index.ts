@@ -20,6 +20,7 @@ export {
   query,
   type RequestOptions,
   requestJson,
+  type TokenRequest,
   requireApiVersion,
   retryAfterMs,
   storedRetryAfter,
@@ -35,6 +36,7 @@ export {
   defineConnector,
   secretFieldsFor,
 } from "./http/define.js";
+export { signedJwt } from "./http/jwt.js";
 export {
   type ApiTypes,
   type BodyOf,

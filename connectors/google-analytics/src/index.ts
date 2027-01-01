@@ -5,6 +5,9 @@ import {
   type ClientOptions,
   OpenApiClient,
   openApiClientOptions,
+  signedJwt,
+  TerminalError,
+  type TokenRequest,
   trimSlash,
 } from "@puppi/sdk";
 
@@ -20,7 +23,8 @@ export type ReportRow = Record<string, string | null>;
 export default connector;
 
 const type = connector.type;
-const auth = connector.auth;
+const SCOPE = "https://www.googleapis.com/auth/analytics.readonly";
+const KEY_FIELDS = ["client_email", "private_key", "private_key_id", "token_uri"] as const;
 const defaultBaseUrl = connector.defaultBaseUrl;
 
 export class Client extends OpenApiClient<Api> {
@@ -34,6 +38,7 @@ export class Client extends OpenApiClient<Api> {
     const id = propertyId(config);
     const [defaults, openApi] = openApiClientOptions(connector, config, secrets, operations, {
       baseUrl: (version) => baseUrl(config, version),
+      token: serviceAccount(secrets),
     });
 
     super({ ...config, base_url: defaults.baseUrl }, options, defaults, openApi);
@@ -41,7 +46,7 @@ export class Client extends OpenApiClient<Api> {
   }
 
   override check(): Promise<CredentialCheck> {
-    return this.prove(`/properties/${encodeURIComponent(this.propertyId)}/metadata`, auth.secret);
+    return this.prove(`/properties/${encodeURIComponent(this.propertyId)}/metadata`, "credentials");
   }
 
   @read
@@ -66,6 +71,40 @@ export class Client extends OpenApiClient<Api> {
       },
     });
   }
+}
+
+/** The service-account key file, exchanged at the `token_uri` it names. */
+function serviceAccount(secrets: Record<string, string>): TokenRequest {
+  const key = keyFile(secrets["credentials"]);
+
+  return {
+    url: key.token_uri,
+    form: () => ({
+      grant_type: "urn:ietf:params:oauth:grant-type:jwt-bearer",
+      assertion: signedJwt(
+        key.private_key,
+        { iss: key.client_email, scope: SCOPE, aud: key.token_uri },
+        key.private_key_id,
+      ),
+    }),
+  };
+}
+
+/** A JSON parse error quotes its input, so neither throw here repeats the secret. */
+function keyFile(raw: string | undefined): Record<(typeof KEY_FIELDS)[number], string> {
+  let key: Record<string, unknown> | null = null;
+
+  try {
+    key = JSON.parse(raw ?? "") as Record<string, unknown> | null;
+  } catch {
+    // Reported below, with the fields a valid file has.
+  }
+
+  if (!KEY_FIELDS.every((field) => typeof key?.[field] === "string")) {
+    throw new TerminalError(`${type} credentials must be a service-account JSON key`);
+  }
+
+  return key as Record<(typeof KEY_FIELDS)[number], string>;
 }
 
 function baseUrl(config: Record<string, unknown>, version: string): string {

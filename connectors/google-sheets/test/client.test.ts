@@ -1,3 +1,4 @@
+import { generateKeyPairSync } from "node:crypto";
 import { readFileSync } from "node:fs";
 
 import { assertConformant, runSourceConformance } from "@puppi/conformance";
@@ -8,6 +9,17 @@ import * as connector from "../src/index.js";
 import { operations } from "../src/operations.js";
 
 const config = { base_url: "https://sheets.googleapis.test", spreadsheet_id: "abc" };
+const secrets = {
+  credentials: JSON.stringify({
+    client_email: "puppi@example.iam.gserviceaccount.com",
+    private_key: generateKeyPairSync("rsa", { modulusLength: 2048 }).privateKey.export({
+      type: "pkcs8",
+      format: "pem",
+    }),
+    private_key_id: "k1",
+    token_uri: "https://oauth2.googleapis.test/token",
+  }),
+};
 
 const spec = JSON.parse(readFileSync(new URL("../openapi.json", import.meta.url), "utf8")) as {
   components: { schemas: Record<string, object> };
@@ -35,6 +47,8 @@ function scripted(respond: (call: Call) => unknown) {
   const calls: Call[] = [];
 
   const fetchImpl = (async (input: string | URL | Request, init?: RequestInit) => {
+    if (init?.body instanceof URLSearchParams) return Response.json({ access_token: "ya29.test" });
+
     const call: Call = {
       url: input instanceof Request ? input.url : String(input),
       method: init?.method ?? "GET",
@@ -47,7 +61,7 @@ function scripted(respond: (call: Call) => unknown) {
     return new Response(JSON.stringify(respond(call)), { status: 200 });
   }) as typeof fetch;
 
-  const client = new connector.Client(config, { access_token: "ya29.test" }, { fetch: fetchImpl });
+  const client = new connector.Client(config, secrets, { fetch: fetchImpl });
 
   return { calls, client };
 }
@@ -60,6 +74,7 @@ describe("google sheets connector", () => {
         operations,
         root: new URL("..", import.meta.url),
         config,
+        secrets,
       }),
     );
   });
@@ -113,13 +128,9 @@ describe("google sheets connector", () => {
   });
 
   it("requires spreadsheet_id when a method needs it", async () => {
-    const client = new connector.Client(
-      { base_url: "https://sheets.googleapis.test" },
-      { access_token: "ya29.test" },
-      {
-        fetch: async () => new Response("{}", { status: 200 }),
-      },
-    );
+    const client = new connector.Client({ base_url: "https://sheets.googleapis.test" }, secrets, {
+      fetch: async () => new Response("{}", { status: 200 }),
+    });
 
     expect(() => client.values("A1")).toThrow("google-sheets requires spreadsheet_id");
   });

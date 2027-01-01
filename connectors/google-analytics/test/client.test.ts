@@ -1,3 +1,4 @@
+import { generateKeyPairSync } from "node:crypto";
 import { readFileSync } from "node:fs";
 
 import { assertConformant, runSourceConformance } from "@puppi/conformance";
@@ -7,6 +8,17 @@ import * as connector from "../src/index.js";
 import { operations } from "../src/operations.js";
 
 const config = { base_url: "https://analyticsdata.googleapis.test", property_id: "1234" };
+const secrets = {
+  credentials: JSON.stringify({
+    client_email: "puppi@example.iam.gserviceaccount.com",
+    private_key: generateKeyPairSync("rsa", { modulusLength: 2048 }).privateKey.export({
+      type: "pkcs8",
+      format: "pem",
+    }),
+    private_key_id: "k1",
+    token_uri: "https://oauth2.googleapis.test/token",
+  }),
+};
 const token = "ya29.test";
 
 const reportBody = {
@@ -31,6 +43,8 @@ function scripted(respond: (call: Call) => unknown) {
   const calls: Call[] = [];
 
   const fetchImpl = (async (input: string | URL | Request, init?: RequestInit) => {
+    if (init?.body instanceof URLSearchParams) return Response.json({ access_token: "ya29.test" });
+
     const call: Call = {
       url: input instanceof Request ? input.url : String(input),
       method: init?.method ?? "GET",
@@ -43,7 +57,7 @@ function scripted(respond: (call: Call) => unknown) {
     return new Response(JSON.stringify(respond(call)), { status: 200 });
   }) as typeof fetch;
 
-  const client = new connector.Client(config, { access_token: token }, { fetch: fetchImpl });
+  const client = new connector.Client(config, secrets, { fetch: fetchImpl });
 
   return { calls, client };
 }
@@ -70,6 +84,7 @@ describe("google analytics connector", () => {
         operations,
         root: new URL("..", import.meta.url),
         config,
+        secrets,
       }),
     );
   });

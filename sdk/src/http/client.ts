@@ -96,7 +96,18 @@ export interface GetOptions {
   headers?: Record<string, string>;
 }
 
+/**
+ * An OAuth token endpoint and the form that gets an access token from it.
+ * `form` runs once per exchange, so a signed assertion is always fresh.
+ */
+export interface TokenRequest {
+  readonly url: string;
+  readonly form: () => Record<string, string>;
+}
+
 export interface RequestOptions extends GetOptions {
+  /** An access token to mask in the error this call throws. The engine never saw it, so it cannot. */
+  accessToken?: string;
   queryAuth?: Extract<HttpAuth, { scheme: "api_key_query" }>;
   method?: "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
   /** JSON-encoded when set. Sends `content-type: application/json`. */
@@ -140,6 +151,7 @@ export async function requestJson<T>(
       ...(options.body !== undefined ? { body: JSON.stringify(options.body) } : {}),
     },
     options.queryAuth,
+    options.accessToken,
   );
 
   return {
@@ -150,6 +162,54 @@ export async function requestJson<T>(
       throw error;
     })) as T,
   };
+}
+
+/**
+ * Exchanges `request` for an access token. The error carries the status and
+ * the OAuth `error` code only: a token endpoint can quote the credential in
+ * its body. A redirect is refused, because a 307 would repost the form.
+ */
+async function requestToken(
+  fetchImpl: typeof fetch,
+  api: string,
+  userAgent: string,
+  request: TokenRequest,
+): Promise<string> {
+  const body = new URLSearchParams(request.form());
+  const response = await fetchImpl(request.url, {
+    method: "POST",
+    headers: { accept: "application/json", "user-agent": userAgent },
+    body,
+    redirect: "error",
+    signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+  }).catch((error: unknown) => {
+    const failure = new Error(`${api} token endpoint unreachable at ${request.url}`);
+    if (chain(error).some(requestTimedOut)) failure.name = "TimeoutError";
+    throw failure;
+  });
+  const answer = (await response.json().catch(() => null)) as {
+    access_token?: unknown;
+    error?: unknown;
+  } | null;
+
+  if (!response.ok) {
+    const code = typeof answer?.error === "string" && /^[a-z_]{1,64}$/.test(answer.error);
+
+    throw new HttpStatusError(
+      `${api} token endpoint`,
+      response.status,
+      response.statusText,
+      request.url,
+      code ? String(answer?.error) : "",
+      response.headers,
+    );
+  }
+
+  if (typeof answer?.access_token !== "string" || answer.access_token === "") {
+    throw new Error(`${api} token endpoint returned no access_token`);
+  }
+
+  return answer.access_token;
 }
 
 /**
@@ -353,6 +413,7 @@ async function fetchChecked(
   api: string,
   init: RequestInit,
   queryAuth?: RequestOptions["queryAuth"],
+  accessToken?: string,
 ): Promise<Response> {
   let response: Response;
   let target = url;
@@ -387,7 +448,11 @@ async function fetchChecked(
       await response.body?.cancel().catch(() => {});
       throw new HttpStatusError(api, response.status, "", errorUrl, "", response.headers);
     }
-    const body = (await response.text().catch(() => "")).slice(0, 200);
+    const answer = await response.text().catch(() => "");
+    const body = (accessToken ? answer.replaceAll(accessToken, "[redacted]") : answer).slice(
+      0,
+      200,
+    );
 
     throw new HttpStatusError(
       api,
@@ -832,6 +897,7 @@ export interface JsonClientDefaults {
   api: string;
   baseUrl: string;
   queryAuth?: RequestOptions["queryAuth"];
+  token?: TokenRequest;
   /** Sent with every request, under whatever the binding's config adds. */
   headers?: Record<string, string>;
 }
@@ -848,6 +914,8 @@ export class JsonClient {
   protected readonly api: string;
   protected readonly headers: Record<string, string>;
   protected readonly queryAuth: RequestOptions["queryAuth"];
+  private readonly token: TokenRequest | undefined;
+  private minted: Promise<string> | undefined;
 
   constructor(
     config: Record<string, unknown>,
@@ -856,6 +924,7 @@ export class JsonClient {
   ) {
     this.api = defaults.api;
     this.queryAuth = defaults.queryAuth;
+    this.token = defaults.token;
     this.base = trimSlash((config["base_url"] as string | undefined) ?? defaults.baseUrl);
     this.fetchImpl = options.fetch ?? fetch;
     this.userAgent = options.userAgent ?? userAgentFor(defaults.api);
@@ -890,8 +959,12 @@ export class JsonClient {
     return this.retryRateLimit(() => this.dispatch<T>(pathOrUrl, init), init.method ?? "GET");
   }
 
-  /** One JSON call, with no rate-limit wait. `read` and `pages` add their own. */
-  protected dispatch<T>(
+  /**
+   * One JSON call, with no rate-limit wait. `read` and `pages` add their own.
+   * With a `TokenRequest`, a 401 discards the token and repeats the call once
+   * with a new one. That is safe for a POST: a 401 was refused, not applied.
+   */
+  protected async dispatch<T>(
     pathOrUrl: string,
     init: { method?: RequestOptions["method"]; body?: unknown } = {},
   ): Promise<HttpResult<T>> {
@@ -901,13 +974,44 @@ export class JsonClient {
       throw new Error(`${this.api} refused to send a query credential to another origin`);
     }
 
-    return requestJson<T>(this.fetchImpl, url, {
-      api: this.api,
-      queryAuth: this.queryAuth,
-      userAgent: this.userAgent,
-      headers: this.headers,
-      ...init,
-    });
+    const call = (accessToken?: string) =>
+      requestJson<T>(this.fetchImpl, url, {
+        api: this.api,
+        queryAuth: this.queryAuth,
+        userAgent: this.userAgent,
+        headers: accessToken
+          ? { ...this.headers, authorization: `Bearer ${accessToken}` }
+          : this.headers,
+        ...(accessToken ? { accessToken } : {}),
+        ...init,
+      });
+
+    if (!this.token) return call();
+
+    const used = this.mint(this.token);
+    const accessToken = await used;
+
+    try {
+      return await call(accessToken);
+    } catch (error) {
+      if (!(error instanceof HttpStatusError) || error.status !== 401) throw error;
+      // A concurrent call may have replaced it already.
+      if (this.minted === used) this.minted = undefined;
+
+      return call(await this.mint(this.token));
+    }
+  }
+
+  /** The cached access token, or one exchange shared by every concurrent caller. A failure is not cached. */
+  private mint(token: TokenRequest): Promise<string> {
+    this.minted ??= requestToken(this.fetchImpl, this.api, this.userAgent, token).catch(
+      (error: unknown) => {
+        this.minted = undefined;
+        throw error;
+      },
+    );
+
+    return this.minted;
   }
 
   /**

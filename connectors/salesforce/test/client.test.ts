@@ -9,6 +9,7 @@ import { Client } from "../src/index.js";
 import { operations } from "../src/operations.js";
 
 const HOST = "https://example.my.salesforce.com";
+const secrets = { client_id: "id", client_secret: "shh" };
 
 const spec = JSON.parse(readFileSync(new URL("../openapi.json", import.meta.url), "utf8")) as {
   info: { version: string };
@@ -62,6 +63,7 @@ function fake(routes: Record<string, unknown>) {
 
   const fetchImpl = (async (input: string | URL | Request, init?: RequestInit) => {
     const url = input instanceof Request ? input.url : String(input);
+    if (init?.body instanceof URLSearchParams) return Response.json({ access_token: "sf_token" });
     calls.push({ url, headers: (init?.headers ?? {}) as Record<string, string> });
     const path = url.replace(/^https?:\/\/[^/]+/, "");
     const route = routes[path];
@@ -72,7 +74,7 @@ function fake(routes: Record<string, unknown>) {
     return new Response(JSON.stringify(route), { status: 200 });
   }) as typeof fetch;
 
-  const client = new Client({ base_url: HOST }, { access_token: "sf_token" }, { fetch: fetchImpl });
+  const client = new Client({ base_url: HOST }, secrets, { fetch: fetchImpl });
 
   return { calls, client };
 }
@@ -142,25 +144,20 @@ describe("salesforce connector", () => {
   });
 
   it("refuses a binding with no base url", () => {
-    expect(() => new Client({}, { access_token: "sf_token" })).toThrow(
-      "salesforce requires base_url",
-    );
+    expect(() => new Client({}, secrets)).toThrow("salesforce requires base_url");
   });
 
   it("puts the selected api_version in the request URL", async () => {
     const seen: string[] = [];
-    const fetchImpl = (async (input: string | URL | Request) => {
+    const fetchImpl = (async (input: string | URL | Request, init?: RequestInit) => {
+      if (init?.body instanceof URLSearchParams) return Response.json({ access_token: "sf_token" });
       seen.push(input instanceof Request ? input.url : String(input));
 
       return new Response(JSON.stringify(account({ Id: "001", Name: "Ada" })), { status: 200 });
     }) as typeof fetch;
 
     for (const api_version of ["v59.0", "v60.0"]) {
-      const client = new Client(
-        { base_url: HOST, api_version },
-        { access_token: "sf_token" },
-        { fetch: fetchImpl },
-      );
+      const client = new Client({ base_url: HOST, api_version }, secrets, { fetch: fetchImpl });
 
       await client.read("getAccount", { path: { id: "001" } });
     }

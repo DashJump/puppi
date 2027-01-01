@@ -55,6 +55,8 @@ export interface SourceConformanceOptions {
   root: URL;
   /** Binding config the client is built with; point `base_url` at a fake host. */
   config: Record<string, unknown>;
+  /** Secrets with a format the stand-in value does not have, such as a JSON key file. */
+  secrets?: Record<string, string>;
 }
 
 /** Stands in for the credential, so the suite can look for it where it must not be. */
@@ -92,7 +94,7 @@ export async function runSourceConformance(
       equal(source.packageName, `@puppi/adapter-${connector.type}`, "package.json name");
     }),
   );
-  if (connector.auth.scheme !== "client") {
+  if (connector.auth.scheme !== "client" && connector.auth.scheme !== "oauth") {
     checks.push(
       await run("secretFields names what auth reads", async () => {
         equal(
@@ -149,11 +151,13 @@ class Source {
   readonly spec: Parameters<typeof classifyOperations>[0];
   readonly packageName: string;
   private readonly config: Record<string, unknown>;
+  private readonly secrets: Record<string, string>;
 
   constructor(options: SourceConformanceOptions) {
     this.connector = { ...options.connector.default, Client: options.connector.Client };
     this.operations = options.operations;
     this.config = options.config;
+    this.secrets = options.secrets ?? {};
     this.spec = readJson(new URL("openapi.json", options.root)) as Parameters<
       typeof classifyOperations
     >[0];
@@ -184,8 +188,10 @@ class Source {
     const secrets: Record<string, string> = {};
 
     if (auth.secret) secrets[auth.secret] = SECRET;
-    if (auth.scheme === "client") {
-      for (const field of this.connector.secretFields) secrets[field] = `${SECRET}-${field}`;
+    if (auth.scheme === "client" || auth.scheme === "oauth") {
+      for (const field of this.connector.secretFields) {
+        secrets[field] = this.secrets[field] ?? `${SECRET}-${field}`;
+      }
     }
 
     if (auth.scheme !== "basic" || !auth.username) return { config: merged, secrets };
@@ -221,6 +227,7 @@ class Source {
 /** Answers each request with the next queued reply, and records what was asked. */
 class Server {
   readonly calls: { url: string; headers: Headers }[] = [];
+  readonly tokenUrls: string[] = [];
   private readonly replies: (Reply | ((url: string) => Reply))[];
 
   constructor(...replies: (Reply | ((url: string) => Reply))[]) {
@@ -229,6 +236,13 @@ class Server {
 
   readonly fetch = (async (input: string | URL | Request, init?: RequestInit) => {
     const url = input instanceof Request ? input.url : String(input);
+
+    // Not an API call: the exchange an oauth client makes before one.
+    if (init?.body instanceof URLSearchParams) {
+      this.tokenUrls.push(url);
+
+      return replyResponse({ body: { access_token: SECRET } });
+    }
 
     this.calls.push({ url, headers: new Headers(init?.headers) });
 
@@ -359,7 +373,7 @@ async function credential(source: Source): Promise<void> {
     }
     return;
   }
-  assertSecretNotInUrl(call.url, source);
+  for (const url of [call.url, ...server.tokenUrls]) assertSecretNotInUrl(url, source);
   if (auth.scheme !== "client") assertSchemeHeader(call.headers, source);
 }
 
@@ -395,6 +409,7 @@ function assertSchemeHeader(headers: Headers, source: Source): void {
 
   switch (auth.scheme) {
     case "bearer":
+    case "oauth":
       expectHeader(headers, "authorization", `Bearer ${SECRET}`);
       return;
     case "api_key_header":
@@ -441,7 +456,7 @@ async function runCredential(
   body: () => Promise<void>,
 ): Promise<ConformanceCheck> {
   const fields =
-    connector.auth.scheme === "client"
+    connector.auth.scheme === "client" || connector.auth.scheme === "oauth"
       ? connector.secretFields
       : secretFieldsFor(connector.auth, connector.configSchema);
   if (!fields?.length) {
@@ -467,13 +482,15 @@ async function userAgent(source: Source): Promise<void> {
 async function checkRefusals(source: Source): Promise<void> {
   const named = source.connector.auth;
   const fields =
-    named.scheme === "client" ? source.connector.secretFields : [named.secret ?? named.username];
+    named.scheme === "client" || named.scheme === "oauth"
+      ? source.connector.secretFields
+      : [named.secret ?? named.username];
 
   for (const [status, reason] of [
     [401, "authentication"],
     [403, "authorization"],
   ] as const) {
-    const result = await source.client(new Server({ body: "nope", status })).check();
+    const result = await source.client(new Server(() => ({ body: "nope", status }))).check();
 
     equal({ ok: result.ok, reason: result.reason }, { ok: false, reason }, `check on a ${status}`);
 
@@ -552,7 +569,15 @@ function replyResponse(reply: Reply | undefined): Response {
   });
 }
 
-const SCHEMES = ["none", "client", "bearer", "api_key_header", "api_key_query", "basic"] as const;
+const SCHEMES = [
+  "none",
+  "client",
+  "oauth",
+  "bearer",
+  "api_key_header",
+  "api_key_query",
+  "basic",
+] as const;
 const CONFIG_VALUES = ["string", "integer", "boolean", "json"] as const;
 
 /**
@@ -613,7 +638,7 @@ function assertAuth(auth: unknown): void {
     );
   }
 
-  if (auth["scheme"] === "none" || auth["scheme"] === "client") return;
+  if (["none", "client", "oauth"].includes(auth["scheme"])) return;
 
   if (auth["scheme"] !== "basic" || auth["secret"] !== undefined) {
     assertText(auth["secret"], "auth.secret is missing");

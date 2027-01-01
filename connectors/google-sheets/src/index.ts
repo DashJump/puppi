@@ -1,6 +1,6 @@
 /**
  * `@puppi/adapter-google-sheets`: reads ranges and writes records on the
- * Google Sheets API. Auth is a bearer access token. The API version is a
+ * Google Sheets API. Auth is a service-account key. The API version is a
  * prefix of the base URL (`/<version>`), from `api_version` or the default
  * in `define.ts`.
  */
@@ -12,6 +12,9 @@ import {
   type ClientOptions,
   OpenApiClient,
   openApiClientOptions,
+  signedJwt,
+  TerminalError,
+  type TokenRequest,
   trimSlash,
 } from "@puppi/sdk";
 
@@ -26,7 +29,8 @@ import { type Api, operations } from "./operations.js";
 export default connector;
 
 const type = connector.type;
-const auth = connector.auth;
+const SCOPE = "https://www.googleapis.com/auth/spreadsheets";
+const KEY_FIELDS = ["client_email", "private_key", "private_key_id", "token_uri"] as const;
 const defaultBaseUrl = connector.defaultBaseUrl;
 
 /**
@@ -48,6 +52,7 @@ export class Client extends OpenApiClient<Api> {
   ) {
     const [defaults, openApi] = openApiClientOptions(connector, config, secrets, operations, {
       baseUrl: (version) => baseUrl(config, version),
+      token: serviceAccount(secrets),
     });
 
     super({ ...config, base_url: defaults.baseUrl }, options, defaults, openApi);
@@ -57,9 +62,9 @@ export class Client extends OpenApiClient<Api> {
     this.spreadsheetId = typeof id === "string" && id !== "" ? id : undefined;
   }
 
-  /** `GET /<version>/spreadsheets/{spreadsheetId}?fields=spreadsheetId` proves `access_token`. */
+  /** `GET /<version>/spreadsheets/{spreadsheetId}?fields=spreadsheetId` proves `credentials`. */
   override check(): Promise<CredentialCheck> {
-    return this.prove(`/spreadsheets/${this.spreadsheet()}?fields=spreadsheetId`, auth.secret);
+    return this.prove(`/spreadsheets/${this.spreadsheet()}?fields=spreadsheetId`, "credentials");
   }
 
   /** One `values.get` body. The range is a path parameter; this does not pre-encode it. */
@@ -135,6 +140,40 @@ export class Client extends OpenApiClient<Api> {
 
     return this.spreadsheetId;
   }
+}
+
+/** The service-account key file, exchanged at the `token_uri` it names. */
+function serviceAccount(secrets: Record<string, string>): TokenRequest {
+  const key = keyFile(secrets["credentials"]);
+
+  return {
+    url: key.token_uri,
+    form: () => ({
+      grant_type: "urn:ietf:params:oauth:grant-type:jwt-bearer",
+      assertion: signedJwt(
+        key.private_key,
+        { iss: key.client_email, scope: SCOPE, aud: key.token_uri },
+        key.private_key_id,
+      ),
+    }),
+  };
+}
+
+/** A JSON parse error quotes its input, so neither throw here repeats the secret. */
+function keyFile(raw: string | undefined): Record<(typeof KEY_FIELDS)[number], string> {
+  let key: Record<string, unknown> | null = null;
+
+  try {
+    key = JSON.parse(raw ?? "") as Record<string, unknown> | null;
+  } catch {
+    // Reported below, with the fields a valid file has.
+  }
+
+  if (!KEY_FIELDS.every((field) => typeof key?.[field] === "string")) {
+    throw new TerminalError(`${type} credentials must be a service-account JSON key`);
+  }
+
+  return key as Record<(typeof KEY_FIELDS)[number], string>;
 }
 
 /** Sheets host plus `/<version>`. `base_url` replaces the host. */
