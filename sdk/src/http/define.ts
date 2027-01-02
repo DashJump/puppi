@@ -9,7 +9,9 @@ export type ConfigValue = "string" | "integer" | "boolean" | "json";
 /**
  * How the client authenticates. A secret name is a binding field.
  * `scheme: "none"` is a public API. `scheme: "client"` means the client
- * applies its own credentials from `secretFields`. `basic` reads a username
+ * applies its own credentials from `secretFields`. `scheme: "oauth"` means
+ * the client exchanges `secretFields` for a bearer token with the
+ * `TokenRequest` passed to `openApiClientOptions`. `basic` reads a username
  * and a password. `secret` is the password. Omit `secret` when the password
  * is empty: `username` is then the only secret, unless its name is in
  * `configSchema`. A named `secret` keeps the username as config when that
@@ -27,22 +29,23 @@ export type ConnectorAuth =
       readonly usernameSuffix?: string;
     }
   | { readonly scheme: "client" }
+  | { readonly scheme: "oauth" }
   | { readonly scheme: "none" };
 
 /**
  * The secret names `auth` reads, in the order `secretFields` must list them.
- * `none` and `client` are `[]`: `client` does not name a secret, and the
- * connector lists `secretFields` itself. Bearer, API key header, and API key
- * query are `[auth.secret]`. Basic with no `secret` is `[auth.username]`
- * when the username is a secret, and `[]` when it is config. Basic with a
- * `secret` is `[auth.secret]` when `username` is config, and
+ * `none`, `client`, and `oauth` are `[]`: `client` and `oauth` do not name a
+ * secret, and the connector lists `secretFields` itself. Bearer, API key
+ * header, and API key query are `[auth.secret]`. Basic with no `secret` is
+ * `[auth.username]` when the username is a secret, and `[]` when it is config.
+ * Basic with a `secret` is `[auth.secret]` when `username` is config, and
  * `[auth.username, auth.secret]` when the username is a secret.
  */
 export function secretFieldsFor(
   auth: { readonly scheme: string; readonly secret?: string; readonly username?: string },
   configSchema: Readonly<Record<string, string>>,
 ): readonly string[] {
-  if (auth.scheme === "none" || auth.scheme === "client") return [];
+  if (auth.scheme === "none" || auth.scheme === "client" || auth.scheme === "oauth") return [];
 
   if (auth.scheme === "basic" && auth.username && !auth.secret) {
     return auth.username in configSchema ? [] : [auth.username];

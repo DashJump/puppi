@@ -27,6 +27,7 @@ const HTTP_STATUS = Symbol.for("puppi.http_status_error");
 const RATE_LIMIT = Symbol.for("puppi.rate_limit_error");
 const EXPIRED_PAGE_TOKEN = Symbol.for("puppi.expired_page_token");
 const NOT_FOUND = Symbol.for("puppi.not_found");
+const TERMINAL = Symbol.for("puppi.terminal_error");
 
 /**
  * A non-2xx answer other than 404. `check` reads `status` to tell a rejected
@@ -96,7 +97,16 @@ export interface GetOptions {
   headers?: Record<string, string>;
 }
 
+/** A `TokenRequest` says how to get an access token from an OAuth token endpoint. */
+export interface TokenRequest {
+  readonly url: string;
+  /** The client calls this for each exchange, so a signed assertion is always fresh. */
+  readonly form: () => Record<string, string> | Promise<Record<string, string>>;
+}
+
 export interface RequestOptions extends GetOptions {
+  /** The call sends this as the bearer and masks it in API errors, because the engine never receives it to mask. */
+  accessToken?: string | undefined;
   queryAuth?: Extract<HttpAuth, { scheme: "api_key_query" }>;
   method?: "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
   /** JSON-encoded when set. Sends `content-type: application/json`. */
@@ -127,6 +137,7 @@ export async function requestJson<T>(
     ...options.headers,
   };
 
+  if (options.accessToken) headers["authorization"] = `Bearer ${options.accessToken}`;
   if (options.body !== undefined) headers["content-type"] = "application/json";
 
   const response = await fetchChecked(
@@ -140,16 +151,90 @@ export async function requestJson<T>(
       ...(options.body !== undefined ? { body: JSON.stringify(options.body) } : {}),
     },
     options.queryAuth,
+    options.accessToken,
   );
 
   return {
     status: response.status,
     headers: response.headers,
     data: (await response.json().catch((error) => {
-      if (options.queryAuth?.key) throw new Error(`${options.api} returned invalid JSON`);
+      // A parse error quotes the body, which can repeat the credential.
+      if (options.queryAuth?.key || (options.accessToken && error instanceof SyntaxError)) {
+        throw new Error(`${options.api} returned invalid JSON`);
+      }
       throw error;
     })) as T,
   };
+}
+
+/**
+ * This class separates a refused credential from an API error. `check` gives a
+ * 403 a different reason for each, and the executor retries an API 401 after a
+ * checkpoint, which cannot repair a refused credential.
+ */
+class TokenRefused extends HttpStatusError {
+  readonly [TERMINAL] = true;
+}
+
+/** RFC 6749 refuses a credential with 400 or 401. A 403 counts too, because it is a refusal and not an outage. */
+const TOKEN_REFUSALS = new Set([400, 401, 403]);
+
+/**
+ * Exchanges `request` for an access token. The error quotes only the OAuth
+ * `error` code from the response, because a token endpoint can repeat the
+ * credential elsewhere. A redirect throws, because a 307 would repost the form.
+ */
+async function requestToken(
+  fetchImpl: typeof fetch,
+  api: string,
+  userAgent: string,
+  request: TokenRequest,
+): Promise<string> {
+  const body = new URLSearchParams(await request.form());
+  let response: Response;
+  let answer: { access_token?: unknown; error?: unknown } | null;
+
+  try {
+    response = await fetchImpl(request.url, {
+      method: "POST",
+      headers: { accept: "application/json", "user-agent": userAgent },
+      body,
+      redirect: "error",
+      signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+    });
+    answer = (await response.json().catch((error: unknown) => {
+      if (!response.ok || error instanceof SyntaxError) return null;
+      throw error;
+    })) as typeof answer;
+  } catch (error: unknown) {
+    const failure = new Error(`${api} token endpoint unreachable at ${request.url}`);
+    if (chain(error).some(requestTimedOut)) failure.name = "TimeoutError";
+    throw failure;
+  }
+
+  if (!response.ok) {
+    const code = typeof answer?.error === "string" ? answer.error : "";
+    const safe =
+      /^[a-z_]{1,64}$/.test(code) &&
+      ![...body.values()].some((value) => value && code.includes(value));
+    const Failure = TOKEN_REFUSALS.has(response.status) ? TokenRefused : HttpStatusError;
+
+    throw new Failure(
+      `${api} token endpoint`,
+      response.status,
+      "",
+      request.url,
+      safe ? code : "",
+      response.headers,
+    );
+  }
+
+  // `fetch` quotes a header value it rejects, so a token it cannot send must not reach it.
+  if (typeof answer?.access_token !== "string" || !/^[\x21-\x7e]+$/.test(answer.access_token)) {
+    throw new Error(`${api} token endpoint returned no usable access_token`);
+  }
+
+  return answer.access_token;
 }
 
 /**
@@ -353,6 +438,7 @@ async function fetchChecked(
   api: string,
   init: RequestInit,
   queryAuth?: RequestOptions["queryAuth"],
+  accessToken?: string,
 ): Promise<Response> {
   let response: Response;
   let target = url;
@@ -387,12 +473,14 @@ async function fetchChecked(
       await response.body?.cancel().catch(() => {});
       throw new HttpStatusError(api, response.status, "", errorUrl, "", response.headers);
     }
-    const body = (await response.text().catch(() => "")).slice(0, 200);
+    const redact = (value: string) =>
+      accessToken ? value.replaceAll(accessToken, "[redacted]") : value;
+    const body = redact(await response.text().catch(() => "")).slice(0, 200);
 
     throw new HttpStatusError(
       api,
       response.status,
-      response.statusText,
+      redact(response.statusText),
       url,
       body,
       response.headers,
@@ -483,9 +571,6 @@ function isExpiredToken(error: unknown): boolean {
 
 const EXPIRED_PAGE =
   /\binvalid[_\s-]*cursor\b|\bexpired\s+(?:cursor|page)\b|\bpage[_\s-]*token\b|\bpage_info\b|\binvalid or expired\b/i;
-
-/** Same symbol the SDK's `TerminalError` brands. A bundle inlines its own copy. */
-const TERMINAL = Symbol.for("puppi.terminal_error");
 
 const RATE_MESSAGE = /\b429\b|rate[_\s-]*limit|limit exceeded/i;
 
@@ -832,6 +917,7 @@ export interface JsonClientDefaults {
   api: string;
   baseUrl: string;
   queryAuth?: RequestOptions["queryAuth"];
+  token?: TokenRequest;
   /** Sent with every request, under whatever the binding's config adds. */
   headers?: Record<string, string>;
 }
@@ -848,6 +934,8 @@ export class JsonClient {
   protected readonly api: string;
   protected readonly headers: Record<string, string>;
   protected readonly queryAuth: RequestOptions["queryAuth"];
+  private readonly token: TokenRequest | undefined;
+  private minted: Promise<string> | undefined;
 
   constructor(
     config: Record<string, unknown>,
@@ -856,6 +944,7 @@ export class JsonClient {
   ) {
     this.api = defaults.api;
     this.queryAuth = defaults.queryAuth;
+    this.token = defaults.token;
     this.base = trimSlash((config["base_url"] as string | undefined) ?? defaults.baseUrl);
     this.fetchImpl = options.fetch ?? fetch;
     this.userAgent = options.userAgent ?? userAgentFor(defaults.api);
@@ -890,8 +979,12 @@ export class JsonClient {
     return this.retryRateLimit(() => this.dispatch<T>(pathOrUrl, init), init.method ?? "GET");
   }
 
-  /** One JSON call, with no rate-limit wait. `read` and `pages` add their own. */
-  protected dispatch<T>(
+  /**
+   * Makes one JSON call, with no rate-limit wait. `read` and `pages` add their own.
+   * With a `TokenRequest`, a 401 discards the token and repeats the call once
+   * with a new one. That is safe for a POST, because the API refused the first call.
+   */
+  protected async dispatch<T>(
     pathOrUrl: string,
     init: { method?: RequestOptions["method"]; body?: unknown } = {},
   ): Promise<HttpResult<T>> {
@@ -901,13 +994,43 @@ export class JsonClient {
       throw new Error(`${this.api} refused to send a query credential to another origin`);
     }
 
-    return requestJson<T>(this.fetchImpl, url, {
-      api: this.api,
-      queryAuth: this.queryAuth,
-      userAgent: this.userAgent,
-      headers: this.headers,
-      ...init,
-    });
+    const call = (accessToken?: string) =>
+      requestJson<T>(this.fetchImpl, url, {
+        api: this.api,
+        queryAuth: this.queryAuth,
+        userAgent: this.userAgent,
+        headers: this.headers,
+        accessToken,
+        ...init,
+      });
+
+    if (!this.token) return call();
+
+    for (let renewed = false; ; renewed = true) {
+      const used = this.mint(this.token);
+      const accessToken = await used;
+
+      try {
+        return await call(accessToken);
+      } catch (error) {
+        if (!(error instanceof HttpStatusError) || error.status !== 401) throw error;
+        // A concurrent call may have replaced the token already.
+        if (this.minted === used) this.minted = undefined;
+        if (renewed) throw error;
+      }
+    }
+  }
+
+  /** Concurrent callers share one exchange. A failed exchange is not cached, so the next call tries again. */
+  private mint(token: TokenRequest): Promise<string> {
+    this.minted ??= requestToken(this.fetchImpl, this.api, this.userAgent, token).catch(
+      (error: unknown) => {
+        this.minted = undefined;
+        throw error;
+      },
+    );
+
+    return this.minted;
   }
 
   /**
@@ -953,6 +1076,7 @@ export class JsonClient {
   /**
    * One authenticated GET. 2xx is success. 401 is authentication, 403 is
    * authorization, and the message names the secret field, not its value.
+   * A refused token exchange is authentication too.
    * Any other status throws, so the executor can classify it.
    */
   protected checkGet(
@@ -966,6 +1090,14 @@ export class JsonClient {
 
         return inspect?.(result.data, result.headers) ?? { ok: true };
       } catch (error) {
+        if (error instanceof TokenRefused) {
+          return {
+            ok: false,
+            reason: "authentication",
+            message: `${error.message} (check ${secret})`,
+          };
+        }
+
         if (error instanceof HttpStatusError && (error.status === 401 || error.status === 403)) {
           const reason = error.status === 401 ? "authentication" : "authorization";
 

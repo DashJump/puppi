@@ -25,6 +25,7 @@ export {
   storedRetryAfter,
   type Source,
   type CredentialCheck,
+  type TokenRequest,
   trimSlash,
   userAgentFor,
 } from "./http/client.js";
@@ -35,6 +36,7 @@ export {
   defineConnector,
   secretFieldsFor,
 } from "./http/define.js";
+export { signedJwt } from "./http/jwt.js";
 export {
   type ApiTypes,
   type BodyOf,

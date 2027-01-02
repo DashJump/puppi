@@ -55,6 +55,8 @@ export interface SourceConformanceOptions {
   root: URL;
   /** Binding config the client is built with; point `base_url` at a fake host. */
   config: Record<string, unknown>;
+  /** These values replace the stand-in secret in fields the client parses, such as a JSON key file. */
+  secrets?: Record<string, string>;
 }
 
 /** Stands in for the credential, so the suite can look for it where it must not be. */
@@ -62,6 +64,11 @@ const SECRET = "conformance-secret-7f3a";
 
 /** Stand-in username for basic auth. Distinct from `SECRET`, so a swapped pair fails. */
 const BASIC_USER = "conformance-user@example.test";
+
+/** `auth` does not name the secrets of these schemes, so the suite reads `secretFields` instead. */
+function listsOwnSecrets(scheme: string): boolean {
+  return scheme === "client" || scheme === "oauth";
+}
 
 interface Walkable {
   check(): Promise<{ ok: boolean; reason?: string; message?: string }>;
@@ -92,7 +99,13 @@ export async function runSourceConformance(
       equal(source.packageName, `@puppi/adapter-${connector.type}`, "package.json name");
     }),
   );
-  if (connector.auth.scheme !== "client") {
+  if (connector.auth.scheme === "oauth") {
+    checks.push(
+      await run("secretFields names a secret to exchange", async () => {
+        if (!connector.secretFields?.length) throw new Error("secretFields is empty");
+      }),
+    );
+  } else if (connector.auth.scheme !== "client") {
     checks.push(
       await run("secretFields names what auth reads", async () => {
         equal(
@@ -135,6 +148,13 @@ export async function runSourceConformance(
     ["check throws on a 429 and a 503, naming the status, not the secret", checkThrows],
   ];
 
+  if (connector.auth.scheme === "oauth") {
+    credentialChecks.push([
+      "check reports a refused token exchange as authentication",
+      checkTokenRefusal,
+    ]);
+  }
+
   for (const [name, body] of credentialChecks) {
     checks.push(await runCredential(connector, name, () => body(source)));
   }
@@ -149,11 +169,13 @@ class Source {
   readonly spec: Parameters<typeof classifyOperations>[0];
   readonly packageName: string;
   private readonly config: Record<string, unknown>;
+  private readonly secrets: Record<string, string>;
 
   constructor(options: SourceConformanceOptions) {
     this.connector = { ...options.connector.default, Client: options.connector.Client };
     this.operations = options.operations;
     this.config = options.config;
+    this.secrets = options.secrets ?? {};
     this.spec = readJson(new URL("openapi.json", options.root)) as Parameters<
       typeof classifyOperations
     >[0];
@@ -184,8 +206,10 @@ class Source {
     const secrets: Record<string, string> = {};
 
     if (auth.secret) secrets[auth.secret] = SECRET;
-    if (auth.scheme === "client") {
-      for (const field of this.connector.secretFields) secrets[field] = `${SECRET}-${field}`;
+    if (listsOwnSecrets(auth.scheme)) {
+      for (const field of this.connector.secretFields) {
+        secrets[field] = this.secrets[field] ?? `${SECRET}-${field}`;
+      }
     }
 
     if (auth.scheme !== "basic" || !auth.username) return { config: merged, secrets };
@@ -221,6 +245,8 @@ class Source {
 /** Answers each request with the next queued reply, and records what was asked. */
 class Server {
   readonly calls: { url: string; headers: Headers }[] = [];
+  readonly tokenUrls: string[] = [];
+  tokenReply: Reply = { body: { access_token: SECRET } };
   private readonly replies: (Reply | ((url: string) => Reply))[];
 
   constructor(...replies: (Reply | ((url: string) => Reply))[]) {
@@ -229,6 +255,16 @@ class Server {
 
   readonly fetch = (async (input: string | URL | Request, init?: RequestInit) => {
     const url = input instanceof Request ? input.url : String(input);
+
+    // Only a token exchange sends a form, so this request is not an API call to record.
+    if (init?.body instanceof URLSearchParams) {
+      this.tokenUrls.push(url);
+
+      // Every grant sends a field, so an empty form cannot carry a credential.
+      if (init.body.size === 0) return replyResponse({ body: {}, status: 400 });
+
+      return replyResponse(this.tokenReply);
+    }
 
     this.calls.push({ url, headers: new Headers(init?.headers) });
 
@@ -359,14 +395,17 @@ async function credential(source: Source): Promise<void> {
     }
     return;
   }
-  assertSecretNotInUrl(call.url, source);
+  for (const url of [call.url, ...server.tokenUrls]) assertSecretNotInUrl(url, source);
   if (auth.scheme !== "client") assertSchemeHeader(call.headers, source);
 }
 
 /** The secret value, and a secret username, stay out of the URL. The Basic encoding does too. */
 function assertSecretNotInUrl(url: string, source: Source): void {
   const auth = source.connector.auth;
-  const forbidden = [SECRET];
+  const forbidden = [SECRET, ...Object.values(source.binding().secrets)].flatMap((value) => [
+    value,
+    encodeURIComponent(value),
+  ]);
 
   if (auth.scheme === "basic") {
     const password = auth.secret ? SECRET : "";
@@ -378,8 +417,13 @@ function assertSecretNotInUrl(url: string, source: Source): void {
     }
   }
 
+  // `URLSearchParams` writes a space as `+`, so the decoded query is searched too.
+  const places = [url, ...[...new URL(url).searchParams].flat()];
+
   for (const value of forbidden) {
-    if (value !== "" && url.includes(value)) throw new Error(`the secret is in the URL ${url}`);
+    if (value !== "" && places.some((place) => place.includes(value))) {
+      throw new Error("the secret is in the URL");
+    }
   }
 }
 
@@ -395,6 +439,7 @@ function assertSchemeHeader(headers: Headers, source: Source): void {
 
   switch (auth.scheme) {
     case "bearer":
+    case "oauth":
       expectHeader(headers, "authorization", `Bearer ${SECRET}`);
       return;
     case "api_key_header":
@@ -440,10 +485,9 @@ async function runCredential(
   name: string,
   body: () => Promise<void>,
 ): Promise<ConformanceCheck> {
-  const fields =
-    connector.auth.scheme === "client"
-      ? connector.secretFields
-      : secretFieldsFor(connector.auth, connector.configSchema);
+  const fields = listsOwnSecrets(connector.auth.scheme)
+    ? connector.secretFields
+    : secretFieldsFor(connector.auth, connector.configSchema);
   if (!fields?.length) {
     return skipped(name, "no auth secret");
   }
@@ -466,14 +510,15 @@ async function userAgent(source: Source): Promise<void> {
 
 async function checkRefusals(source: Source): Promise<void> {
   const named = source.connector.auth;
-  const fields =
-    named.scheme === "client" ? source.connector.secretFields : [named.secret ?? named.username];
+  const fields = listsOwnSecrets(named.scheme)
+    ? source.connector.secretFields
+    : [named.secret ?? named.username];
 
   for (const [status, reason] of [
     [401, "authentication"],
     [403, "authorization"],
   ] as const) {
-    const result = await source.client(new Server({ body: "nope", status })).check();
+    const result = await source.client(new Server(() => ({ body: "nope", status }))).check();
 
     equal({ ok: result.ok, reason: result.reason }, { ok: false, reason }, `check on a ${status}`);
 
@@ -485,6 +530,22 @@ async function checkRefusals(source: Source): Promise<void> {
     if (JSON.stringify(result).includes(SECRET)) {
       throw new Error(`the ${status} result contains the secret`);
     }
+  }
+}
+
+async function checkTokenRefusal(source: Source): Promise<void> {
+  const server = new Server({ body: {} });
+  server.tokenReply = { body: { error: "invalid_client", error_description: SECRET }, status: 400 };
+
+  const result = await source.client(server).check();
+
+  equal(
+    { ok: result.ok, reason: result.reason },
+    { ok: false, reason: "authentication" },
+    "check on a refused exchange",
+  );
+  if (JSON.stringify(result).includes(SECRET)) {
+    throw new Error("the refused exchange result contains the secret");
   }
 }
 
@@ -552,7 +613,15 @@ function replyResponse(reply: Reply | undefined): Response {
   });
 }
 
-const SCHEMES = ["none", "client", "bearer", "api_key_header", "api_key_query", "basic"] as const;
+const SCHEMES = [
+  "none",
+  "client",
+  "oauth",
+  "bearer",
+  "api_key_header",
+  "api_key_query",
+  "basic",
+] as const;
 const CONFIG_VALUES = ["string", "integer", "boolean", "json"] as const;
 
 /**
@@ -613,7 +682,7 @@ function assertAuth(auth: unknown): void {
     );
   }
 
-  if (auth["scheme"] === "none" || auth["scheme"] === "client") return;
+  if (["none", "client", "oauth"].includes(auth["scheme"])) return;
 
   if (auth["scheme"] !== "basic" || auth["secret"] !== undefined) {
     assertText(auth["secret"], "auth.secret is missing");
