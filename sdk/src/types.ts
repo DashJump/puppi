@@ -222,11 +222,8 @@ export interface Ctx<Out extends Row = Row> {
   /**
    * Writes rows to this materialization's output.
    *
-   * Doesn't throw on bad rows. A bad row is stored but never becomes
-   * `latest`, and the attempt reports it.
-   *
-   * Two batches that type one column differently fail the attempt, and so
-   * does a value that does not match its column's type.
+   * Conflicting batch types or a value that cannot fit its column fail the
+   * attempt. Rows that fail the schema check are stored but never become `latest`.
    */
   emit(rows: Out[], options?: EmitOptions): Promise<void>;
 

@@ -498,22 +498,13 @@ function informationSchema(database: string | undefined, view: "COLUMNS" | "TABL
     : `${quote(database)}.INFORMATION_SCHEMA.${view}`;
 }
 
-/** `NUMBER(38,37)` is the widest. A decimal of a larger or unknown size stays text. */
-function isNative({ type, precision, scale = 0 }: Column): boolean {
-  switch (baseType(type)) {
-    case "decimal":
-      return precision !== undefined && precision <= 38 && scale <= 37;
-    case "timestamptz":
-    case "timestamp":
-    case "date":
-      return true;
-    default:
-      return false;
-  }
+function supportsDecimal({ precision, scale = 0 }: Column): boolean {
+  return precision !== undefined && precision <= 38 && scale <= 37;
 }
 
 function holds(column: Column, value: string): boolean {
-  return !isNative(column) || fitsNative(column, value, 9);
+  if (column.type === "decimal" && !supportsDecimal(column)) return true;
+  return fitsNative(column, value, 9);
 }
 
 /**
@@ -525,7 +516,7 @@ function parsed(column: Column, bind: string): string {
     case "json":
       return `PARSE_JSON(${bind})`;
     case "decimal":
-      return isNative(column)
+      return supportsDecimal(column)
         ? `TO_NUMBER(${bind}, ${column.precision}, ${column.scale ?? 0})`
         : bind;
     case "timestamptz":
@@ -553,7 +544,7 @@ function sqlType(column: Column): string {
     case "json":
       return "VARIANT";
     case "decimal":
-      return isNative(column)
+      return supportsDecimal(column)
         ? `NUMBER(${column.precision},${column.scale ?? 0}) ${comment}`
         : `VARCHAR ${comment}`;
     case "timestamptz":

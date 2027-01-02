@@ -16,13 +16,15 @@ function sha256(input: string): string {
 function hashRow(row: Row, columns: ReadonlyMap<string, Column>): string {
   const entries = Object.keys(row)
     .sort()
-    .map((key) => [key, atScale(columns.get(key), row[key])]);
+    .map((key) => [key, decimalAtScale(columns.get(key), row[key])]);
 
   return sha256(JSON.stringify(entries));
 }
 
-const DAY = String.raw`\d{4,}-\d{2}-\d{2}`;
-const TIME = String.raw`\d{2}:\d{2}:\d{2}(?:\.\d*[1-9])?`;
+const DAY = String.raw`(\d{4,})-(\d{2})-(\d{2})`;
+const TIME = String.raw`(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d*[1-9])?`;
+const FINITE_DECIMAL = /^-?(\d+)(?:\.(\d+))?$/;
+const NON_FINITE_DECIMALS = new Set(["NaN", "Infinity", "-Infinity"]);
 
 /**
  * Types whose values are text, because a JavaScript number or `Date` rounds
@@ -30,12 +32,12 @@ const TIME = String.raw`\d{2}:\d{2}:\d{2}(?:\.\d*[1-9])?`;
  * has no trailing zeros. One form is what lets a row read back from any
  * storage hash the same as the row that was written.
  */
-const TEXT_FORMS: Record<string, RegExp> = {
-  decimal: /^(?:-?\d+(?:\.\d+)?|NaN|-?Infinity)$/,
-  timestamptz: new RegExp(`^(?:${DAY} ${TIME}\\+00(?: BC)?|-?infinity)$`),
-  timestamp: new RegExp(`^(?:${DAY} ${TIME}(?: BC)?|-?infinity)$`),
-  date: new RegExp(`^(?:${DAY}(?: BC)?|-?infinity)$`),
-  uuid: /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/,
+const TEXT_FORMS: Record<string, (value: string) => boolean> = {
+  decimal: (value) => NON_FINITE_DECIMALS.has(value) || FINITE_DECIMAL.test(value),
+  timestamptz: calendarDate(`${DAY} ${TIME}\\+00`),
+  timestamp: calendarDate(`${DAY} ${TIME}`),
+  date: calendarDate(DAY),
+  uuid: (value) => /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(value),
 };
 
 const GUESSED_FORMS: Record<string, (value: unknown) => boolean> = {
@@ -53,36 +55,27 @@ const TYPES = [...Object.keys(GUESSED_FORMS), ...Object.keys(TEXT_FORMS)];
 function matches(type: string, value: unknown): boolean {
   const form = TEXT_FORMS[type];
 
-  return form
-    ? typeof value === "string" && form.test(value) && isRealDate(value)
-    : GUESSED_FORMS[type]!(value);
+  return form ? typeof value === "string" && form(value) : GUESSED_FORMS[type]!(value);
 }
 
-const DATE_PARTS = /^(\d{4,})-(\d{2})-(\d{2})(?: (\d{2}):(\d{2}):(\d{2}).*?)?( BC)?$/;
+function calendarDate(pattern: string): (value: string) => boolean {
+  const format = new RegExp(`^${pattern}( BC)?$`);
 
-/** False for February 30. A database refuses it with an error that quotes the value. */
-function isRealDate(value: string): boolean {
-  const match = DATE_PARTS.exec(value);
+  return (value) => {
+    if (value === "infinity" || value === "-infinity") return true;
 
-  if (!match) return true;
+    const match = format.exec(value);
+    if (!match) return false;
 
-  const [year, month, day, hour, minute, second] = match
-    .slice(1, 7)
-    .map((part) => Number(part ?? 0));
-  // 1 BC is year 0. The calendar repeats every 400 years.
-  const cycle = ((match[7] ? 1 - year! : year!) % 400) + 2000;
-  const days = new Date(Date.UTC(cycle, month, 0)).getUTCDate();
+    const year = Number(match[1]);
+    const month = Number(match[2]);
+    const day = Number(match[3]);
+    if (year === 0 || month < 1 || month > 12 || day < 1) return false;
 
-  return (
-    year! > 0 &&
-    month! >= 1 &&
-    month! <= 12 &&
-    day! >= 1 &&
-    day! <= days &&
-    hour! < 24 &&
-    minute! < 60 &&
-    second! < 60
-  );
+    // 1 BC is year 0. The calendar repeats every 400 years.
+    const cycle = ((match[4] ? 1 - year : year) % 400) + 2000;
+    return day <= new Date(Date.UTC(cycle, month, 0)).getUTCDate();
+  };
 }
 
 /**
@@ -111,9 +104,11 @@ export function mergeColumns(known: readonly Column[], next: readonly Column[]):
       );
     }
 
-    const size = sizeOf(column);
+    const size = decimalSize(column);
     // Batches of two sizes have no one size that is known to hold both.
-    const agreed = prior === undefined || typeName(prior) === typeName({ type: base, ...size });
+    const agreed =
+      prior === undefined ||
+      (prior.precision === size.precision && (prior.scale ?? 0) === (size.scale ?? 0));
 
     merged.set(name, { name, type: base, ...(agreed ? size : {}) });
   }
@@ -123,7 +118,7 @@ export function mergeColumns(known: readonly Column[], next: readonly Column[]):
 
 type Size = Pick<Column, "precision" | "scale">;
 
-function sizeOf({ name, type, precision, scale = 0 }: Column): Size {
+function decimalSize({ name, type, precision, scale = 0 }: Column): Size {
   if (baseType(type) !== "decimal") return {};
 
   if (precision === undefined) {
@@ -157,35 +152,36 @@ export function typeName({ type, precision, scale = 0 }: Omit<Column, "name">): 
  */
 export function textColumns(columns: readonly Column[]): Column[] {
   return columns.flatMap((column) => {
-    const sized = /^decimal\((\d+),(\d+)\)$/.exec(baseType(column.type));
+    const type = baseType(column.type);
+    const sized = /^decimal\((\d+),(\d+)\)$/.exec(type);
     const { name } = column;
 
     if (sized) {
       return [{ name, type: "decimal", precision: Number(sized[1]), scale: Number(sized[2]) }];
     }
 
-    const type = baseType(column.type);
-
-    return Object.hasOwn(TEXT_FORMS, type) ? [{ name, type, ...sizeOf(column) }] : [];
+    return Object.hasOwn(TEXT_FORMS, type) ? [{ name, type, ...decimalSize(column) }] : [];
   });
 }
 
-/**
- * A decimal with its column's number of decimal places, so `10.5` and the
- * `10.50` a native column returns are one value. A value with more places
- * than the column keeps them.
- */
-function atScale(column: Column | undefined, value: unknown): unknown {
+function decimalDigits(value: string) {
+  const match = FINITE_DECIMAL.exec(value);
+  if (!match) return undefined;
+
+  return { whole: match[1]!.replace(/^0+/, ""), fraction: (match[2] ?? "").replace(/0+$/, "") };
+}
+
+/** Hashes and retries must treat `10.5` and a native column's `10.50` as equal. */
+function decimalAtScale(column: Column | undefined, value: unknown): unknown {
   if (column?.precision === undefined || typeof value !== "string") return value;
 
-  const match = /^(-?)0*(\d+)(?:\.(\d+))?$/.exec(value);
+  const digits = decimalDigits(value);
+  if (!digits) return value;
 
-  if (!match) return value;
-
-  const places = (match[3] ?? "").replace(/0+$/, "").padEnd(column.scale ?? 0, "0");
-  const digits = places === "" ? match[2]! : `${match[2]}.${places}`;
-
-  return /[1-9]/.test(digits) ? `${match[1]}${digits}` : digits;
+  const { whole, fraction } = digits;
+  const sign = value.startsWith("-") && (whole || fraction) ? "-" : "";
+  const places = fraction.padEnd(column.scale ?? 0, "0");
+  return `${sign}${whole || "0"}${places ? `.${places}` : ""}`;
 }
 
 /** The row with each sized decimal at its column's scale. */
@@ -193,18 +189,17 @@ export function scaledRow(row: Row, columns: readonly Column[]): Row {
   const copy = { ...row };
 
   for (const column of columns) {
-    if (column.name in copy) copy[column.name] = atScale(column, copy[column.name]);
+    if (column.name in copy) copy[column.name] = decimalAtScale(column, copy[column.name]);
   }
 
   return copy;
 }
 
-function withinSize({ precision, scale = 0 }: Column, value: string): boolean {
-  const match = /^-?0*(\d*?)(?:\.(\d*?)0*)?$/.exec(value);
+function fitsDecimalSize({ precision, scale = 0 }: Column, value: string): boolean {
+  if (precision === undefined) return true;
 
-  if (precision === undefined || !match) return true;
-
-  return match[1]!.length <= precision - scale && (match[2] ?? "").length <= scale;
+  const digits = decimalDigits(value);
+  return !digits || (digits.whole.length <= precision - scale && digits.fraction.length <= scale);
 }
 
 const COMMON_DATE = /^\d{4}-\d{2}-\d{2}(?: \d{2}:\d{2}:\d{2}(?:\.(\d+))?(?:\+00)?)?$/;
@@ -215,8 +210,9 @@ const COMMON_DATE = /^\d{4}-\d{2}-\d{2}(?: \d{2}:\d{2}:\d{2}(?:\.(\d+))?(?:\+00)
  * a second. Several store null or a rounded value instead of an error.
  */
 export function fitsNative({ type }: Column, value: string, fraction: number): boolean {
-  if (baseType(type) === "decimal") return !/[NI]/.test(value);
-  if (baseType(type) === "uuid") return true;
+  const base = baseType(type);
+  if (base === "decimal") return !NON_FINITE_DECIMALS.has(value);
+  if (base === "uuid") return true;
 
   const match = COMMON_DATE.exec(value);
 
@@ -235,7 +231,7 @@ function fromNative(column: Column, value: unknown): unknown {
   const type = baseType(column.type);
 
   if (type === "decimal") {
-    return atScale(column, typeof value === "number" ? String(value) : value);
+    return decimalAtScale(column, typeof value === "number" ? String(value) : value);
   }
 
   const match = typeof value === "string" ? RETURNED_DATE.exec(value) : null;
@@ -260,7 +256,7 @@ export function nativeRows(rows: Row[], columns: readonly Column[]): Rows {
     }
   }
 
-  return withColumns(rows, typed);
+  return attachColumns(rows, typed);
 }
 
 /**
@@ -269,8 +265,10 @@ export function nativeRows(rows: Row[], columns: readonly Column[]): Rows {
  * an `integer` page and a `float` page still widen to `float`.
  */
 export function withColumns<T extends Row>(rows: T[], columns: readonly Column[]): Rows<T> {
-  const kept = textColumns(columns);
+  return attachColumns(rows, textColumns(columns));
+}
 
+function attachColumns<T extends Row>(rows: T[], kept: readonly Column[]): Rows<T> {
   // A storage that recorded the types replaces the ones its driver reported.
   if (kept.length > 0) Object.defineProperty(rows, "columns", { value: kept, configurable: true });
 
@@ -312,8 +310,6 @@ export class RowDigest {
     const known = new Set(this.columns.keys());
 
     for (const row of rows) {
-      this.hashes.push(hashRow(row, this.declared));
-
       for (const name of Object.keys(row)) {
         if (!this.columns.has(name)) this.columns.set(name, { types: new Set(), nullable: false });
       }
@@ -332,6 +328,7 @@ export class RowDigest {
         if (value === null || value === undefined) column.nullable = true;
         else column.types.add(this.typeOf(name, value));
       }
+      this.hashes.push(hashRow(row, this.declared));
     }
 
     this.count += rows.length;
@@ -365,7 +362,7 @@ export class RowDigest {
 
     if (matches(type, value)) {
       if (typeof value !== "string" || !Object.hasOwn(TEXT_FORMS, type)) return type;
-      if (withinSize(column, value) && this.holds(column, value)) return type;
+      if (fitsDecimalSize(column, value) && this.holds(column, value)) return type;
 
       throw new TerminalError(
         `column ${name} is ${typeName(column)}, but a row has a value that column cannot hold. ` +

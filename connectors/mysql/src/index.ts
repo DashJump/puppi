@@ -127,22 +127,13 @@ function quote(identifier: string): string {
   return `\`${identifier.replaceAll("`", "``")}\``;
 }
 
-/** `DECIMAL(65,30)` is the widest. A decimal of a larger or unknown size stays text. */
-function isNative({ type, precision, scale = 0 }: Column): boolean {
-  switch (baseType(type)) {
-    case "decimal":
-      return precision !== undefined && precision <= 65 && scale <= 30;
-    case "timestamptz":
-    case "timestamp":
-    case "date":
-      return true;
-    default:
-      return false;
-  }
+function supportsDecimal({ precision, scale = 0 }: Column): boolean {
+  return precision !== undefined && precision <= 65 && scale <= 30;
 }
 
 function holds(column: Column, value: string): boolean {
-  return !isNative(column) || fitsNative(column, value, 6);
+  if (column.type === "decimal" && !supportsDecimal(column)) return true;
+  return fitsNative(column, value, 6);
 }
 
 /**
@@ -163,7 +154,7 @@ function sqlType(column: Column): string {
     case "json":
       return "json";
     case "decimal":
-      return `${isNative(column) ? typeName(column) : "longtext"} ${comment}`;
+      return `${supportsDecimal(column) ? typeName(column) : "longtext"} ${comment}`;
     case "timestamptz":
     case "timestamp":
       return `datetime(6) ${comment}`;

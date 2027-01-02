@@ -4,18 +4,11 @@
  * The digest, page keys, and Parquet bytes live in `@puppi/adapter-storage`.
  */
 
-import type { Row, Rows } from "./types.js";
+import type { ColumnSchema, Row, Rows } from "./types.js";
 
 export type { Row };
 
-export interface Column {
-  name: string;
-  type: string;
-  /** Total digits of a `decimal`. Without it, the size is unknown. */
-  precision?: number;
-  /** Digits after the decimal point. Zero when only `precision` is given. */
-  scale?: number;
-}
+export type Column = ColumnSchema;
 
 export interface WriteOptions {
   /** Types known before the write. A column left out is typed from its values. */

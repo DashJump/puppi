@@ -50,7 +50,8 @@ export class Pages {
    * the watermark cursor is not in this set and is kept.
    */
   private boundary: Set<string> | null = null;
-  private batched: readonly Column[] = [];
+  private batchColumns: readonly Column[] = [];
+  private readonly overrides: Map<string, Column>;
   /**
    * Pages an earlier attempt stored, until this one reads or replaces them.
    * The checkpoint holds only each page's key and ref, so the column types
@@ -67,34 +68,34 @@ export class Pages {
     private readonly assetKey: string,
     private readonly emitEvent: (event: ExecutorEvent) => void,
     private readonly spans: TelemetryShim,
-    /** Types the asset declares. They replace what a batch says about the same column. */
-    private readonly declared: readonly Column[] = [],
+    declared: readonly Column[] = [],
   ) {
+    this.overrides = new Map(declared.map((column) => [column.name, column]));
     this.pages = readPageList(checkpoint);
     this.currentCheckpoint = stripPages(checkpoint);
     this.unread = new Set(this.pages.map((page) => page.ref));
   }
 
   get columns(): readonly Column[] {
-    const known = new Set(this.batched.map(({ name }) => name));
+    if (!this.overrides.size) return this.batchColumns;
 
-    return [...this.batched, ...this.declared.filter(({ name }) => !known.has(name))];
+    const remaining = new Map(this.overrides);
+    for (const { name } of this.batchColumns) remaining.delete(name);
+    return [...this.batchColumns, ...remaining.values()];
   }
 
   /** Merges a batch's column types. Throws when one contradicts an earlier batch. */
   declare(columns: readonly Column[] | undefined): void {
     if (!columns) return;
 
-    this.batched = mergeColumns(
-      this.batched,
-      columns.map((column) => {
-        const own = this.declared.find(({ name }) => name === column.name);
-        // A bare `decimal` says nothing about size, so the source's size stands.
-        const agrees = own?.precision === undefined && own?.type === column.type;
-
-        return own === undefined || agrees ? column : own;
-      }),
-    );
+    const destination = columns.map((source) => {
+      const override = this.overrides.get(source.name);
+      if (!override) return source;
+      // A bare `decimal` keeps the source's precision and scale.
+      if (override.type === source.type && override.precision === undefined) return source;
+      return override;
+    });
+    this.batchColumns = mergeColumns(this.batchColumns, destination);
   }
 
   get state(): Record<string, unknown> | null {
@@ -281,7 +282,8 @@ export class Pages {
 
     if (!seen || seen.size === 0) return rows;
 
-    return rows.filter((row) => !staged(row, seen, this.columns));
+    const columns = this.columns;
+    return rows.filter((row) => !staged(row, seen, columns));
   }
 
   /** True when the pending checkpoint names the last staged page. */
@@ -298,8 +300,9 @@ export class Pages {
     const seen = new Set<string>();
 
     for (const page of this.pages) {
-      for (const row of await this.readPage(page.ref))
-        seen.add(rowHash(scaledRow(row, this.columns)));
+      const rows = await this.readPage(page.ref);
+      const columns = this.columns;
+      for (const row of rows) seen.add(rowHash(scaledRow(row, columns)));
     }
 
     this.boundary = seen;
@@ -408,10 +411,11 @@ export class Pages {
   /** Stored rows stay. `incoming` contributes only rows the slot did not have. */
   private async mergeSlot(ref: string, incoming: readonly Row[]): Promise<Row[]> {
     const prior = await this.readPage(ref);
-    const seen = new Set(prior.map((row) => rowHash(scaledRow(row, this.columns))));
-    const extra = incoming.filter((row) => !staged(row, seen, this.columns));
+    const columns = this.columns;
+    const seen = new Set(prior.map((row) => rowHash(scaledRow(row, columns))));
+    const extra = incoming.filter((row) => !staged(row, seen, columns));
 
-    return [...datesToText(prior, this.columns), ...extra];
+    return [...datesToText(prior, columns), ...extra];
   }
 }
 
