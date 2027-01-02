@@ -4,6 +4,7 @@ import { inspect } from "node:util";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
+  isTerminal,
   isTransient,
   JsonClient,
   signedJwt,
@@ -80,6 +81,16 @@ class Probe extends JsonClient {
   }
 }
 
+/** The connection drops inside this response, with the error code undici sets. */
+function dropped(): Response {
+  return new Response(
+    new ReadableStream({
+      start: (controller) =>
+        controller.error(Object.assign(new Error("terminated"), { code: "UND_ERR_SOCKET" })),
+    }),
+  );
+}
+
 async function thrown(promise: Promise<unknown>): Promise<Error> {
   return promise.then(
     () => Promise.reject(new Error("did not throw")),
@@ -127,6 +138,10 @@ describe("an oauth client", () => {
 
     expect(error).toMatchObject({ status: 401 });
     expect(calls).toEqual(["token 1", "GET token-1 401", "token 2", "GET token-2 401"]);
+
+    await thrown(client.one());
+
+    expect(calls.slice(4, 6)).toEqual(["token 3", "GET token-3 401"]);
   });
 
   it("does not cache a failed exchange", async () => {
@@ -151,16 +166,31 @@ describe("an oauth client", () => {
     const error = await thrown(client.one());
 
     expect(error.message).toBe(`acme token endpoint answered 400  for ${TOKEN_URL}: invalid_grant`);
-    expect(isTransient(error)).toBe(false);
     expect(calls).toEqual(["token 1"]);
   });
 
-  it("does not print an error field that is not an OAuth code", async () => {
-    const { client } = vendor({
-      token: () => Response.json({ error: `bad ${SECRET}` }, { status: 400 }),
-    });
+  it("is terminal on every refusal, so a checkpoint does not make a 401 retryable", async () => {
+    for (const status of [400, 401, 403]) {
+      const { client } = vendor({ token: () => new Response("", { status }) });
 
-    expect((await thrown(client.one())).message).not.toContain(SECRET);
+      expect(isTerminal(await thrown(client.one()))).toBe(true);
+    }
+  });
+
+  it("is transient when the connection drops inside the token or the API body", async () => {
+    for (const options of [{ token: dropped }, { uses: 0, refusal: dropped }]) {
+      expect(isTransient(await thrown(vendor(options).client.one()))).toBe(true);
+    }
+  });
+
+  it("does not print a submitted credential even when it looks like an OAuth code", async () => {
+    const token = { url: TOKEN_URL, form: () => ({ client_secret: "secretvalue" }) };
+    for (const error of ["secretvalue", "bad_secretvalue", "bad secretvalue"]) {
+      const client = new Probe(async () => Response.json({ error }, { status: 400 }), token);
+
+      expect(await client.prove()).toMatchObject({ ok: false, reason: "authentication" });
+      expect(inspect(await thrown(client.one()))).not.toContain("secretvalue");
+    }
   });
 
   it("reports a refused exchange from check as authentication, naming the secret fields", async () => {
@@ -214,6 +244,25 @@ describe("an oauth client", () => {
       expect(message).not.toContain("token-2");
       expect(message).not.toMatch(/toke/);
     }
+  });
+
+  it("masks the access token in a reason phrase and in a body that is not JSON", async () => {
+    for (const refusal of [
+      (bearer: string) => new Response("", { status: 403, statusText: bearer }),
+      (bearer: string) => new Response(bearer),
+    ]) {
+      const error = await thrown(vendor({ uses: 0, refusal }).client.one());
+
+      expect(inspect(error)).not.toContain("token-1");
+    }
+  });
+
+  it("does not print the reason phrase of the token endpoint", async () => {
+    const { client } = vendor({
+      token: () => new Response("", { status: 400, statusText: SECRET }),
+    });
+
+    expect(inspect(await thrown(client.one()))).not.toContain(SECRET);
   });
 
   it("posts the form in the body and refuses a redirect", async () => {

@@ -27,6 +27,7 @@ const HTTP_STATUS = Symbol.for("puppi.http_status_error");
 const RATE_LIMIT = Symbol.for("puppi.rate_limit_error");
 const EXPIRED_PAGE_TOKEN = Symbol.for("puppi.expired_page_token");
 const NOT_FOUND = Symbol.for("puppi.not_found");
+const TERMINAL = Symbol.for("puppi.terminal_error");
 
 /**
  * A non-2xx answer other than 404. `check` reads `status` to tell a rejected
@@ -157,22 +158,31 @@ export async function requestJson<T>(
     status: response.status,
     headers: response.headers,
     data: (await response.json().catch((error) => {
-      if (options.queryAuth?.key) throw new Error(`${options.api} returned invalid JSON`);
+      // A parse error quotes the body, which can repeat the credential.
+      if (options.queryAuth?.key || (options.accessToken && error instanceof SyntaxError)) {
+        throw new Error(`${options.api} returned invalid JSON`);
+      }
       throw error;
     })) as T,
   };
 }
 
-/** This class separates a refused credential from an API error, because `check` gives a 403 a different reason for each. */
-class TokenRefused extends HttpStatusError {}
+/**
+ * This class separates a refused credential from an API error. `check` gives a
+ * 403 a different reason for each, and the executor retries an API 401 after a
+ * checkpoint, which cannot repair a refused credential.
+ */
+class TokenRefused extends HttpStatusError {
+  readonly [TERMINAL] = true;
+}
 
 /** RFC 6749 refuses a credential with 400 or 401. A 403 counts too, because it is a refusal and not an outage. */
 const TOKEN_REFUSALS = new Set([400, 401, 403]);
 
 /**
  * Exchanges `request` for an access token. The error quotes only the OAuth
- * `error` code from the response body, because a token endpoint can repeat the
- * credential there. A redirect throws, because a 307 would repost the form.
+ * `error` code from the response, because a token endpoint can repeat the
+ * credential elsewhere. A redirect throws, because a 307 would repost the form.
  */
 async function requestToken(
   fetchImpl: typeof fetch,
@@ -181,32 +191,40 @@ async function requestToken(
   request: TokenRequest,
 ): Promise<string> {
   const body = new URLSearchParams(await request.form());
-  const response = await fetchImpl(request.url, {
-    method: "POST",
-    headers: { accept: "application/json", "user-agent": userAgent },
-    body,
-    redirect: "error",
-    signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
-  }).catch((error: unknown) => {
+  let response: Response;
+  let answer: { access_token?: unknown; error?: unknown } | null;
+
+  try {
+    response = await fetchImpl(request.url, {
+      method: "POST",
+      headers: { accept: "application/json", "user-agent": userAgent },
+      body,
+      redirect: "error",
+      signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+    });
+    answer = (await response.json().catch((error: unknown) => {
+      if (!response.ok || error instanceof SyntaxError) return null;
+      throw error;
+    })) as typeof answer;
+  } catch (error: unknown) {
     const failure = new Error(`${api} token endpoint unreachable at ${request.url}`);
     if (chain(error).some(requestTimedOut)) failure.name = "TimeoutError";
     throw failure;
-  });
-  const answer = (await response.json().catch(() => null)) as {
-    access_token?: unknown;
-    error?: unknown;
-  } | null;
+  }
 
   if (!response.ok) {
-    const code = /^[a-z_]{1,64}$/.exec(String(answer?.error))?.[0] ?? "";
+    const code = typeof answer?.error === "string" ? answer.error : "";
+    const safe =
+      /^[a-z_]{1,64}$/.test(code) &&
+      ![...body.values()].some((value) => value && code.includes(value));
     const Failure = TOKEN_REFUSALS.has(response.status) ? TokenRefused : HttpStatusError;
 
     throw new Failure(
       `${api} token endpoint`,
       response.status,
-      response.statusText,
+      "",
       request.url,
-      answer?.error === undefined ? "" : code,
+      safe ? code : "",
       response.headers,
     );
   }
@@ -455,16 +473,14 @@ async function fetchChecked(
       await response.body?.cancel().catch(() => {});
       throw new HttpStatusError(api, response.status, "", errorUrl, "", response.headers);
     }
-    const answer = await response.text().catch(() => "");
-    const body = (accessToken ? answer.replaceAll(accessToken, "[redacted]") : answer).slice(
-      0,
-      200,
-    );
+    const redact = (value: string) =>
+      accessToken ? value.replaceAll(accessToken, "[redacted]") : value;
+    const body = redact(await response.text().catch(() => "")).slice(0, 200);
 
     throw new HttpStatusError(
       api,
       response.status,
-      response.statusText,
+      redact(response.statusText),
       url,
       body,
       response.headers,
@@ -555,9 +571,6 @@ function isExpiredToken(error: unknown): boolean {
 
 const EXPIRED_PAGE =
   /\binvalid[_\s-]*cursor\b|\bexpired\s+(?:cursor|page)\b|\bpage[_\s-]*token\b|\bpage_info\b|\binvalid or expired\b/i;
-
-/** Same symbol the SDK's `TerminalError` brands. A bundle inlines its own copy. */
-const TERMINAL = Symbol.for("puppi.terminal_error");
 
 const RATE_MESSAGE = /\b429\b|rate[_\s-]*limit|limit exceeded/i;
 
@@ -993,17 +1006,18 @@ export class JsonClient {
 
     if (!this.token) return call();
 
-    const used = this.mint(this.token);
-    const accessToken = await used;
+    for (let renewed = false; ; renewed = true) {
+      const used = this.mint(this.token);
+      const accessToken = await used;
 
-    try {
-      return await call(accessToken);
-    } catch (error) {
-      if (!(error instanceof HttpStatusError) || error.status !== 401) throw error;
-      // A concurrent call may have replaced the token already.
-      if (this.minted === used) this.minted = undefined;
-
-      return call(await this.mint(this.token));
+      try {
+        return await call(accessToken);
+      } catch (error) {
+        if (!(error instanceof HttpStatusError) || error.status !== 401) throw error;
+        // A concurrent call may have replaced the token already.
+        if (this.minted === used) this.minted = undefined;
+        if (renewed) throw error;
+      }
     }
   }
 

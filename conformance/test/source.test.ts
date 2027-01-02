@@ -231,7 +231,9 @@ function versionedClient(
 
 interface OauthLies {
   rawSecret?: boolean;
-  secretInTokenUrl?: boolean;
+  noSecretFields?: boolean;
+  emptyForm?: boolean;
+  tokenQuery?: (secret: string) => string;
   throwsOnRefusal?: boolean;
 }
 
@@ -239,7 +241,7 @@ function oauthConnector(lies: OauthLies = {}): SourceConnector {
   const definition = {
     ...connector().default,
     configSchema: { base_url: "string" },
-    secretFields: ["client_secret"],
+    secretFields: lies.noSecretFields ? [] : ["client_secret"],
     auth: { scheme: "oauth" },
     defaultBaseUrl: "https://api.test",
   } as const;
@@ -255,13 +257,16 @@ function oauthConnector(lies: OauthLies = {}): SourceConnector {
         ...definition,
         auth: { scheme: "bearer", secret: "client_secret" },
       } as const;
-      const url = `https://login.test/token${lies.secretInTokenUrl ? `?s=${encodeURIComponent(secret)}` : ""}`;
+      const url = `https://login.test/token${lies.tokenQuery?.(secret) ?? ""}`;
 
       super(
         config,
         options,
         ...openApiClientOptions(lies.rawSecret ? bearer : definition, config, secrets, operations, {
-          token: { url, form: () => ({ client_secret: secret }) },
+          token: {
+            url,
+            form: (): Record<string, string> => (lies.emptyForm ? {} : { client_secret: secret }),
+          },
         }),
       );
     }
@@ -295,18 +300,32 @@ describe("an oauth source", () => {
     expect(await failures(oauthConnector({ rawSecret: true }))).toEqual([header, exchange]);
   });
 
-  it("names a secret in the token URL, also one the suite was given", async () => {
-    const source = oauthConnector({ secretInTokenUrl: true });
-    const checks = await runSourceConformance({
-      connector: source,
-      operations,
-      root: root(),
-      config: { base_url: "https://api.test" },
-      secrets: { client_secret: '{"key":"a b"}' },
-    });
+  it("names a secret in the token URL in either encoding, and does not print it", async () => {
+    for (const tokenQuery of [
+      (secret: string) => `?s=${encodeURIComponent(secret)}`,
+      (secret: string) => `?${new URLSearchParams({ s: secret }).toString()}`,
+    ]) {
+      const checks = await runSourceConformance({
+        connector: oauthConnector({ tokenQuery }),
+        operations,
+        root: root(),
+        config: { base_url: "https://api.test" },
+        secrets: { client_secret: '{"key":"a b"}' },
+      });
 
-    expect(await failures(source)).toContain(header);
-    expect(checks.find((check) => check.name === header)?.status).toBe("failed");
+      expect(checks.find((check) => check.name === header)).toEqual({
+        name: header,
+        status: "failed",
+        detail: "the secret is in the URL",
+      });
+    }
+  });
+
+  it("names a connector that declares no secret or sends an empty form", async () => {
+    expect(await failures(oauthConnector({ noSecretFields: true }))).toEqual([
+      "secretFields names a secret to exchange",
+    ]);
+    expect(await failures(oauthConnector({ emptyForm: true }))).toContain(header);
   });
 
   it("names a check that throws on a refused exchange", async () => {

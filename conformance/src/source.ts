@@ -99,7 +99,13 @@ export async function runSourceConformance(
       equal(source.packageName, `@puppi/adapter-${connector.type}`, "package.json name");
     }),
   );
-  if (!listsOwnSecrets(connector.auth.scheme)) {
+  if (connector.auth.scheme === "oauth") {
+    checks.push(
+      await run("secretFields names a secret to exchange", async () => {
+        if (!connector.secretFields?.length) throw new Error("secretFields is empty");
+      }),
+    );
+  } else if (connector.auth.scheme !== "client") {
     checks.push(
       await run("secretFields names what auth reads", async () => {
         equal(
@@ -253,6 +259,9 @@ class Server {
     // Only a token exchange sends a form, so this request is not an API call to record.
     if (init?.body instanceof URLSearchParams) {
       this.tokenUrls.push(url);
+
+      // Every grant sends a field, so an empty form cannot carry a credential.
+      if (init.body.size === 0) return replyResponse({ body: {}, status: 400 });
 
       return replyResponse(this.tokenReply);
     }
@@ -408,8 +417,13 @@ function assertSecretNotInUrl(url: string, source: Source): void {
     }
   }
 
+  // `URLSearchParams` writes a space as `+`, so the decoded query is searched too.
+  const places = [url, ...[...new URL(url).searchParams].flat()];
+
   for (const value of forbidden) {
-    if (value !== "" && url.includes(value)) throw new Error(`the secret is in the URL ${url}`);
+    if (value !== "" && places.some((place) => place.includes(value))) {
+      throw new Error("the secret is in the URL");
+    }
   }
 }
 
