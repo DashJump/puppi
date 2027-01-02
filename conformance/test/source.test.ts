@@ -8,6 +8,7 @@ import {
   classifyOperations,
   type ClientOptions,
   OpenApiClient,
+  openApiClientOptions,
   requireApiVersion,
 } from "@puppi/sdk";
 import { describe, expect, it } from "vite-plus/test";
@@ -227,6 +228,92 @@ function versionedClient(
     Client,
   };
 }
+
+interface OauthLies {
+  rawSecret?: boolean;
+  secretInTokenUrl?: boolean;
+  throwsOnRefusal?: boolean;
+}
+
+/** Exchanges `client_secret` for the bearer it sends. */
+function oauthConnector(lies: OauthLies = {}): SourceConnector {
+  const definition = {
+    ...connector().default,
+    configSchema: { base_url: "string" },
+    secretFields: ["client_secret"],
+    auth: { scheme: "oauth" },
+    defaultBaseUrl: "https://api.test",
+  } as const;
+
+  class Client extends OpenApiClient {
+    constructor(
+      config: Record<string, unknown>,
+      secrets: Record<string, string> = {},
+      options: ClientOptions = {},
+    ) {
+      const secret = secrets["client_secret"] ?? "";
+      const bearer = {
+        ...definition,
+        auth: { scheme: "bearer", secret: "client_secret" },
+      } as const;
+      const url = `https://login.test/token${lies.secretInTokenUrl ? `?s=${encodeURIComponent(secret)}` : ""}`;
+
+      super(
+        config,
+        options,
+        ...openApiClientOptions(lies.rawSecret ? bearer : definition, config, secrets, operations, {
+          token: { url, form: () => ({ client_secret: secret }) },
+        }),
+      );
+    }
+
+    override async check() {
+      const result = await this.prove("/items?limit=1", "client_secret");
+
+      if (lies.throwsOnRefusal && !result.ok && result.message.includes("token endpoint")) {
+        throw new Error(result.message);
+      }
+
+      return result;
+    }
+  }
+
+  return { default: definition, Client };
+}
+
+describe("an oauth source", () => {
+  const exchange = "check reports a refused token exchange as authentication";
+  const header = "the credential is a header from the secrets argument, never the URL";
+
+  it("passes, and runs the refused exchange check", async () => {
+    const checks = await checksFor(oauthConnector());
+
+    expect(checks.filter((check) => check.status !== "passed")).toEqual([]);
+    expect(checks.map((check) => check.name)).toContain(exchange);
+  });
+
+  it("names a client that sends the stored secret instead of the exchanged token", async () => {
+    expect(await failures(oauthConnector({ rawSecret: true }))).toEqual([header, exchange]);
+  });
+
+  it("names a secret in the token URL, also one the suite was given", async () => {
+    const source = oauthConnector({ secretInTokenUrl: true });
+    const checks = await runSourceConformance({
+      connector: source,
+      operations,
+      root: root(),
+      config: { base_url: "https://api.test" },
+      secrets: { client_secret: '{"key":"a b"}' },
+    });
+
+    expect(await failures(source)).toContain(header);
+    expect(checks.find((check) => check.name === header)?.status).toBe("failed");
+  });
+
+  it("names a check that throws on a refused exchange", async () => {
+    expect(await failures(oauthConnector({ throwsOnRefusal: true }))).toEqual([exchange]);
+  });
+});
 
 describe("runSourceConformance", () => {
   it("passes an honest source on every check", async () => {

@@ -21,6 +21,7 @@ import {
   RateLimitError,
   requireApiVersion,
   retryAfterMs,
+  type TokenRequest,
   trimSlash,
 } from "./client.js";
 import type { ConnectorAuth, ConnectorDefinition } from "./define.js";
@@ -272,6 +273,8 @@ export interface OpenApiOverrides {
    * same name. A function runs after the version check.
    */
   headers?: Record<string, string> | ((version: string) => Record<string, string>);
+  /** Required by `scheme: "oauth"`, and read by no other scheme. */
+  token?: TokenRequest;
   reshape?: OpenApiConnector["reshape"];
   extract?: OpenApiConnector["extract"];
   responseError?: OpenApiConnector["responseError"];
@@ -308,6 +311,10 @@ export function openApiClientOptions(
 
   if (Object.keys(headers).length > 0) defaults.headers = headers;
   if (auth.scheme === "api_key_query" && auth.key) defaults.queryAuth = auth;
+  if (definition.auth.scheme === "oauth") {
+    if (!overrides.token) throw new Error(`${definition.type} auth is oauth and passes no token`);
+    defaults.token = overrides.token;
+  }
 
   return [defaults, operationTable(operations, overrides)];
 }
@@ -357,6 +364,7 @@ function httpAuth(
   switch (auth.scheme) {
     case "none":
     case "client":
+    case "oauth":
       return { scheme: "none" };
     case "bearer":
       return { scheme: "bearer", token: secrets[auth.secret] ?? "" };
