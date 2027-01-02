@@ -19,7 +19,8 @@ import {
   type WriteResult,
 } from "@puppi/sdk";
 
-import { RowDigest, withColumns } from "./contract.js";
+import { withColumns } from "./columns.js";
+import { RowDigest } from "./contract.js";
 import { isPageKey, PAGE_MARK } from "./pages.js";
 import {
   decodeParquet,
@@ -30,19 +31,16 @@ import {
 } from "./parquet.js";
 
 export {
-  baseType,
   columnsOf,
-  contentHash,
-  deriveSchema,
-  fitsNative,
+  DestinationColumns,
   mergeColumns,
   nativeRows,
-  RowDigest,
-  scaledRow,
   textColumns,
   typeName,
   withColumns,
-} from "./contract.js";
+} from "./columns.js";
+export { contentHash, deriveSchema, RowDigest } from "./contract.js";
+export { baseType, fitsNative, scaledRow } from "./values.js";
 export { isPageKey, PAGE_MARK, pageKeyFor } from "./pages.js";
 export { decodeParquet, encodeParquet, SCHEMA_KEY, toArrayBuffer } from "./parquet.js";
 
