@@ -70,6 +70,53 @@ describe("reading a materialization back", () => {
     await client.close();
   });
 
+  it("stores dates and sized decimals in native columns, whatever the session's formats", async () => {
+    const memory = new MemorySnowflake();
+    const client = open(memory);
+    const columns = [
+      { name: "price", type: "decimal", precision: 12, scale: 2 },
+      { name: "total", type: "decimal" },
+      { name: "at", type: "timestamptz" },
+      { name: "local", type: "timestamp" },
+      { name: "day", type: "date" },
+    ];
+    const row = {
+      price: "10.50",
+      total: "1.230",
+      at: "2026-06-01 09:00:00.5+00",
+      local: "2026-06-01 09:00:00",
+      day: "2026-06-01",
+    };
+
+    await client.write("types.native", [row], { columns });
+
+    const sql = memory.statements.map((statement) => statement.sql);
+    const insert = memory.statements.find((statement) => statement.sql.startsWith("insert"));
+
+    expect(sql.find((text) => text.startsWith("create or replace table"))).toContain(
+      `"price" NUMBER(12,2) COMMENT 'decimal(12,2)', "total" VARCHAR COMMENT 'decimal', ` +
+        `"at" TIMESTAMP_TZ(9) COMMENT 'timestamptz', "local" TIMESTAMP_NTZ(9) COMMENT 'timestamp', ` +
+        `"day" DATE COMMENT 'date'`,
+    );
+    expect(insert?.sql).toContain(
+      "select TO_NUMBER(COLUMN1, 12, 2), COLUMN2, TO_TIMESTAMP_TZ(COLUMN3, 'AUTO'), " +
+        "TO_TIMESTAMP_NTZ(COLUMN4, 'AUTO'), TO_DATE(COLUMN5, 'AUTO') from values",
+    );
+    expect(insert?.binds).toEqual([
+      "10.50",
+      "1.230",
+      "2026-06-01T09:00:00.5+00:00",
+      "2026-06-01T09:00:00",
+      "2026-06-01",
+    ]);
+
+    const read = await client.read("types.native");
+
+    expect(read).toEqual([row]);
+    expect(read.columns).toEqual(columns);
+    await client.close();
+  });
+
   it("stores a json string without added quotes", async () => {
     const client = open();
     const when = new Date("2020-01-01T00:00:00.000Z");

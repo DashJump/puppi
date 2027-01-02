@@ -1,3 +1,4 @@
+import { columnsOf } from "@puppi/adapter-storage";
 import { isTransient } from "@puppi/sdk";
 import type {
   FetchedPage,
@@ -61,6 +62,7 @@ export class ProcessPages {
       }
 
       const written = await this.transformPage(options, fetched.records, context);
+      this.pages.declare(columnsOf(written));
       const stored = this.pages.dropBoundary(written);
 
       await this.runPagePhase(

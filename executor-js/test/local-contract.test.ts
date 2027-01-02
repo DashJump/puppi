@@ -46,6 +46,15 @@ describe("the contract's type rule", () => {
     expect(verdict("string", "null")[0]).toBe("fail");
   });
 
+  it("checks the column type independently of its JavaScript representation", () => {
+    for (const type of ["timestamptz", "timestamp", "date", "decimal", "uuid"]) {
+      expect(verdict(type, type)[0]).toBe("pass");
+      expect(verdict("string", type)[0]).toBe("fail");
+      expect(verdict("json", type)[0]).toBe("fail");
+      expect(verdict(type, "string")[0]).toBe("fail");
+    }
+  });
+
   it("fails a missing column and a different base type", () => {
     expect(evaluateContract([{ name: "c", type: "string" }], [])).toEqual({
       result: "fail",

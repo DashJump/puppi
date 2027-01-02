@@ -2,7 +2,13 @@
  * KQL for the table commands `write` and `drop` run.
  */
 
-import { baseType, PAGE_MARK, pageIndexRef, parseStorageRef } from "@puppi/adapter-storage";
+import {
+  baseType,
+  fitsNative,
+  PAGE_MARK,
+  pageIndexRef,
+  parseStorageRef,
+} from "@puppi/adapter-storage";
 import type { Column } from "@puppi/sdk";
 
 /** Streaming ingest accepts a mapping name. The same name is created on the incoming table. */
@@ -21,8 +27,20 @@ export function quoteString(value: string): string {
   return `'${escapeKusto(value)}'`;
 }
 
-function kustoType(declared: string): string {
-  switch (baseType(declared)) {
+/** Kusto cuts digits past 34, and stores a value it cannot hold as null without an error. */
+export function holds(column: Column, value: string): boolean {
+  return kustoType(column) === "string" || fitsNative(column, value, 7);
+}
+
+function kustoType({ type, precision }: Column): string {
+  switch (baseType(type)) {
+    case "decimal":
+      return precision !== undefined && precision <= 34 ? "decimal" : "string";
+    // Kusto has one date type.
+    case "timestamptz":
+    case "timestamp":
+    case "date":
+      return "datetime";
     case "integer":
       return "long";
     case "float":
@@ -31,6 +49,8 @@ function kustoType(declared: string): string {
       return "bool";
     case "json":
       return "dynamic";
+    case "uuid":
+      return "guid";
     default:
       return "string";
   }
@@ -41,20 +61,31 @@ function jsonPath(name: string): string {
   return `$['${name.replaceAll("\\", "\\\\").replaceAll("'", "\\'")}']`;
 }
 
-export function createTable(name: string, columns: readonly Column[]): string {
+/**
+ * `text` are the columns whose values are text here. The docstring keeps
+ * their types for `read`, and a rename keeps it.
+ */
+export function createTable(
+  name: string,
+  columns: readonly Column[],
+  text: readonly Column[],
+): string {
   const defs =
     columns.length === 0
       ? `${quoteIdent("_empty")}:bool`
-      : columns.map((column) => `${quoteIdent(column.name)}:${kustoType(column.type)}`).join(", ");
+      : columns.map((column) => `${quoteIdent(column.name)}:${kustoType(column)}`).join(", ");
 
-  return `.create table ${quoteIdent(name)} (${defs})`;
+  const properties =
+    text.length === 0 ? "" : ` with (docstring=${quoteString(JSON.stringify(text))})`;
+
+  return `.create table ${quoteIdent(name)} (${defs})${properties}`;
 }
 
 export function createMapping(name: string, columns: readonly Column[]): string {
   const mapping = columns.map((column) => ({
     column: column.name,
     path: jsonPath(column.name),
-    datatype: kustoType(column.type),
+    datatype: kustoType(column),
   }));
 
   return `.create-or-alter table ${quoteIdent(name)} ingestion json mapping "${MAPPING_NAME}" ${quoteString(JSON.stringify(mapping))}`;
@@ -75,6 +106,10 @@ export function swapTables(live: string, previous: string, incoming: string): st
 
 export function showTable(name: string): string {
   return `.show tables | where TableName == ${quoteString(name)} | project TableName`;
+}
+
+export function showDocString(name: string): string {
+  return `.show tables | where TableName == ${quoteString(name)} | project DocString`;
 }
 
 /** Page tables for one materialization, plus a hashed page index that the prefix misses. */

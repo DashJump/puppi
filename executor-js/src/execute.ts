@@ -87,20 +87,22 @@ export async function execute(
     ack.sent = true;
     return settle(result);
   };
-  const shim = new Shim(
-    input,
-    adapter,
-    storage.binding.mode,
-    emitEvent,
-    pool,
-    {
-      mode: stringField(declaration.config["mode"]),
-      cursor: stringField(declaration.config["cursor"]),
-    },
-    spool,
-  );
-
+  let shim: Shim | undefined;
   try {
+    shim = new Shim(
+      input,
+      adapter,
+      storage.binding.mode,
+      emitEvent,
+      pool,
+      {
+        mode: stringField(declaration.config["mode"]),
+        cursor: stringField(declaration.config["cursor"]),
+        columns: declaration.schema?.columns ?? [],
+      },
+      spool,
+    );
+
     const append = declaration.config["mode"] === "append";
     const ref = input.output_storage_ref;
 
@@ -140,13 +142,14 @@ export async function execute(
       bytes: null as number | null,
     };
     pages = shim.stagedPages();
+    const columns = shim.columns;
     let checkRows: Row[] = [];
     const written = await spans.span(
       "adapter_write",
       async () => {
         // A large output was spooled to disk; stream it, and read it back only for checks.
         if (!append && spool.onDisk) {
-          const result = await table.write(ref, spool.batches());
+          const result = await table.write(ref, spool.batches(), { columns });
           wrote.rows = result.stats.row_count;
           wrote.bytes = result.stats.bytes;
           checkRows = hasCustomChecks(declaration) ? await table.read(ref) : [];
@@ -157,7 +160,7 @@ export async function execute(
           const rows = [...spool.inMemory(), ...finished.tail];
           wrote.rows = rows.length;
           checkRows = rows;
-          const result = await table.write(ref, rows);
+          const result = await table.write(ref, rows, { columns });
           wrote.bytes = result.stats.bytes;
           return result;
         }
@@ -166,8 +169,10 @@ export async function execute(
         // or reassembling over the same ref, is how a retry lost rows.
         const result =
           pages.length > 0 || finished.tail.length > 0
-            ? await table.write(ref, pageBatches(table, pages, finished.tail))
-            : await table.write(ref, spool.onDisk ? spool.batches() : spool.inMemory());
+            ? await table.write(ref, pageBatches(table, pages, finished.tail), { columns })
+            : await table.write(ref, spool.onDisk ? spool.batches() : spool.inMemory(), {
+                columns,
+              });
 
         wrote.rows = result.stats.row_count;
         wrote.bytes = result.stats.bytes;
@@ -186,7 +191,8 @@ export async function execute(
     const result: ResultEvent = {
       event: "result",
       storage_ref: written.storage_ref,
-      observed_schema: written.observed_schema,
+      // The protocol refuses any other field, such as a decimal's size.
+      observed_schema: written.observed_schema.map(({ name, type }) => ({ name, type })),
       stats: written.stats,
       cursor_to: cursorTo,
       check_results,
@@ -200,7 +206,7 @@ export async function execute(
 
     return result;
   } catch (error) {
-    if (error instanceof AttemptCancelled) throw error;
+    if (!shim || error instanceof AttemptCancelled) throw error;
 
     if (isUnchanged(error) || shim.unchangedSignaled) {
       return finishUnchanged(input, shim, adapter, emit, settleOnce);
@@ -351,19 +357,11 @@ function pageBatches(
   tail: readonly Row[],
 ): AsyncIterable<Row[]> {
   return {
-    [Symbol.asyncIterator](): AsyncGenerator<Row[]> {
-      return readPages(adapter, pages, tail);
+    async *[Symbol.asyncIterator](): AsyncGenerator<Row[]> {
+      for (const page of pages) yield await adapter.read(page.ref);
+      if (tail.length > 0) yield [...tail];
     },
   };
-}
-
-async function* readPages(
-  adapter: TableStorage,
-  pages: readonly StagedPage[],
-  tail: readonly Row[],
-): AsyncGenerator<Row[]> {
-  for (const page of pages) yield await adapter.read(page.ref);
-  if (tail.length > 0) yield [...tail];
 }
 
 /**

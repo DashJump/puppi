@@ -1,5 +1,5 @@
-import { contentHash, deriveSchema } from "@puppi/adapter-storage";
-import type { Row, WriteResult } from "@puppi/sdk";
+import { contentHash, deriveSchema, withColumns } from "@puppi/adapter-storage";
+import type { Row, Rows, WriteOptions, WriteResult } from "@puppi/sdk";
 import { describe, expect, it } from "vite-plus/test";
 
 import { assertConformant, type ConformanceCheck, runStorageConformance } from "../src/index.js";
@@ -19,6 +19,8 @@ interface Lies {
   overwrites?: boolean;
   /** Reports a schema that is not the one the rows have. */
   wrongSchema?: boolean;
+  /** Reads rows back without the column types it was given. */
+  forgetsTypes?: boolean;
   /** Says it dropped, and keeps the data. */
   keepsDropped?: boolean;
   /** Returns no digest, which skips the digest checks. */
@@ -28,11 +30,15 @@ interface Lies {
 }
 
 class FakeStorage {
-  private readonly objects = new Map<string, Row[]>();
+  private readonly objects = new Map<string, Rows>();
 
   constructor(private readonly lies: Lies = {}) {}
 
-  async write(storageRef: string, rows: Row[] | AsyncIterable<Row[]>): Promise<WriteResult> {
+  async write(
+    storageRef: string,
+    rows: Row[] | AsyncIterable<Row[]>,
+    { columns = [] }: WriteOptions = {},
+  ): Promise<WriteResult> {
     if (!Array.isArray(rows)) throw new Error("fake storage expects an array");
 
     if (this.lies.overwrites) {
@@ -41,11 +47,16 @@ class FakeStorage {
       for (const key of this.objects.keys()) if (key.startsWith(prefix)) this.objects.delete(key);
     }
 
-    this.objects.set(storageRef, rows);
+    this.objects.set(
+      storageRef,
+      this.lies.forgetsTypes ? [...rows] : withColumns([...rows], columns),
+    );
 
     return {
       storage_ref: storageRef,
-      observed_schema: this.lies.wrongSchema ? [{ name: "x", type: "string" }] : deriveSchema(rows),
+      observed_schema: this.lies.wrongSchema
+        ? [{ name: "x", type: "string" }]
+        : deriveSchema(rows, columns),
       stats: {
         row_count: rows.length,
         bytes: null,
@@ -53,12 +64,12 @@ class FakeStorage {
           ? null
           : this.lies.xorDigest
             ? xor(rows)
-            : contentHash(rows),
+            : contentHash(rows, columns),
       },
     };
   }
 
-  async read(storageRef: string): Promise<Row[]> {
+  async read(storageRef: string): Promise<Rows> {
     const rows = this.objects.get(storageRef);
 
     if (!rows) throw new Error(`nothing at ${storageRef}`);
@@ -143,6 +154,13 @@ describe("the conformance suite", () => {
   it("catches an observed schema that is not the rows'", async () => {
     expect(failed(await checksFor({ wrongSchema: true }))).toEqual([
       "write reports the row count and the observed schema",
+      "decimals, dates and uuids read back as the same text",
+    ]);
+  });
+
+  it("catches an adapter that reads rows back without their types", async () => {
+    expect(failed(await checksFor({ forgetsTypes: true }))).toEqual([
+      "decimals, dates and uuids read back as the same text",
     ]);
   });
 

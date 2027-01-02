@@ -64,3 +64,36 @@ An empty `url`, `ssl`, or `ca` is unset. `puppi init` writes an empty string whe
 ```
 
 `warehouse_ca` is the Fly Postgres CA certificate. The connection checks the server certificate against that PEM and checks the server name. Leave `ssl` unset. The url may keep `sslmode=require`.
+
+## Column types
+
+`query()` and `read()` return these columns as text, because a JavaScript number or `Date` rounds them. The returned array names their types in `columns`, so `ctx.emit(rows)` creates the output table with the same types.
+
+| Postgres column | Value in a row | Type name | Output column |
+| --- | --- | --- | --- |
+| `numeric` | `"10.50"` | `decimal` | `numeric` |
+| `numeric(12,2)` | `"10.50"` | `decimal`, with `precision: 12, scale: 2` | `numeric(12,2)` |
+| `timestamptz` | `"2026-12-31 23:59:59.123456+00"`, always in UTC | `timestamptz` | `timestamptz` |
+| `timestamp` | `"2026-12-31 23:59:59.123456"` | `timestamp` | `timestamp` |
+| `date` | `"2026-12-31"` | `date` | `date` |
+| `uuid` | `"a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11"` | `uuid` | `uuid` |
+
+Every other column is typed from its values: whole numbers become `bigint`, other numbers `double precision`, and arrays and objects `jsonb`.
+
+The asset's `schema` can set one of these types itself, and wins over the source column. Columns it leaves out keep the source's type:
+
+```ts
+schema: { columns: [{ name: "total", type: "decimal", precision: 12, scale: 2 }] },
+```
+
+Plain `numeric`, `sum(total)` and `total * 2` have no size. MySQL, Snowflake, BigQuery and Kusto store a decimal without a size as text, so declare one to get a number there.
+
+`.map()` returns an array without `columns`. Pass them on to keep the types:
+
+```ts
+const rows = await ctx.connection("shop").query("select * from orders");
+
+await ctx.emit(rows.map((row) => ({ ...row, region: "eu" })), { columns: rows.columns });
+```
+
+An attempt fails and names the column when two batches give it different types, or when a value does not match its type or does not fit its size. An `append` source keeps the types its earlier tables already have. Backfill it to retype them.

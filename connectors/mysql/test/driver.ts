@@ -90,7 +90,7 @@ export function createPool(options: PoolCall) {
         );
       }
 
-      return Promise.resolve([execute(sql, params, typeCast), []]);
+      return Promise.resolve([execute(sql, params, typeCast), selectedFields(sql)]);
     },
     end(): Promise<void> {
       return Promise.resolve();
@@ -168,6 +168,18 @@ function execute(
 
   if (
     sql ===
+    "SELECT column_name AS name, column_comment AS type FROM information_schema.columns WHERE table_schema = ? AND table_name = ? ORDER BY ordinal_position"
+  ) {
+    const table = mustTable(String(params[0]), String(params[1]));
+
+    return table.columns.map(({ name, sqlType }) => ({
+      name,
+      type: / COMMENT '(.*)'$/.exec(sqlType)?.[1] ?? "",
+    }));
+  }
+
+  if (
+    sql ===
     "SELECT COALESCE(data_length + index_length, 0) AS bytes FROM information_schema.tables WHERE table_schema = ? AND table_name = ?"
   ) {
     const table = databases.get(String(params[0]))?.get(String(params[1]));
@@ -191,6 +203,33 @@ function execute(
   }
 
   throw new Error(`unexpected SQL: ${sql}`);
+}
+
+/** The metadata MySQL 8.4 sends for a native date or decimal column. */
+function selectedFields(sql: string): unknown[] {
+  const match = /^SELECT \* FROM (`(?:[^`]|``)*`)\.(`(?:[^`]|``)*`)$/.exec(sql);
+
+  if (!match?.[1] || !match[2]) return [];
+
+  const schema = unquote(match[1]);
+  const orgTable = unquote(match[2]);
+
+  return mustTable(schema, orgTable).columns.map(({ name, sqlType }) => {
+    const size = /^decimal\((\d+),(\d+)\)/.exec(sqlType);
+    const field = { name, orgName: name, schema, orgTable, flags: 0, decimals: 0 };
+
+    if (size) {
+      const [precision, scale] = [Number(size[1]), Number(size[2])];
+      const columnLength = precision + 1 + (scale > 0 ? 1 : 0);
+
+      return { ...field, columnType: 246, columnLength, decimals: scale };
+    }
+
+    if (sqlType.startsWith("datetime")) return { ...field, columnType: 12, columnLength: 26 };
+    if (sqlType.startsWith("date")) return { ...field, columnType: 10, columnLength: 10 };
+
+    return { ...field, columnType: 252, columnLength: 0 };
+  });
 }
 
 function insertRows(
@@ -305,6 +344,14 @@ function castCell(
 
   if (column.sqlType === "double") {
     return typeCast(castField("DOUBLE", 22, missing ? null : cellText(value)), () => value ?? null);
+  }
+
+  if (column.sqlType.startsWith("datetime") && !missing) {
+    const [whole, fraction = ""] = cellText(value).split(".");
+
+    return typeCast(castField("DATETIME", 26, `${whole}.${fraction.padEnd(6, "0")}`), () => {
+      throw new Error("a DATETIME reached the driver's Date parser");
+    });
   }
 
   const text = missing ? null : cellText(value);

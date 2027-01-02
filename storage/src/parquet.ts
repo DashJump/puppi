@@ -15,7 +15,7 @@ import {
   schemaFromColumnData,
 } from "hyparquet-writer";
 
-import { baseType } from "./contract.js";
+import { baseType } from "./values.js";
 
 /** The footer key the observed schema is written under. */
 export const SCHEMA_KEY = "puppi.observed_schema";

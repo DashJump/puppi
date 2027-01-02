@@ -6,15 +6,28 @@
 import {
   baseType,
   commitStorageRef,
+  fitsNative,
   isPageKey,
+  nativeRows,
   PAGE_MARK,
   pageIndexRef,
   pageStorageRef,
   parseStorageRef,
   RowDigest,
   type StorageRef,
+  textColumns,
+  typeName,
 } from "@puppi/adapter-storage";
-import { type Column, type Destination, read, type Row, write, type WriteResult } from "@puppi/sdk";
+import {
+  type Column,
+  type Destination,
+  read,
+  type Row,
+  type Rows,
+  write,
+  type WriteOptions,
+  type WriteResult,
+} from "@puppi/sdk";
 
 import connector from "./define.js";
 import {
@@ -67,10 +80,14 @@ export class Client implements Destination {
    * An async iterable is read twice: once for the schema, then again for the load.
    */
   @write
-  async write(storageRef: string, rows: Row[] | AsyncIterable<Row[]>): Promise<WriteResult> {
-    if (isAsyncBatches(rows)) return this.writeStream(storageRef, rows);
+  async write(
+    storageRef: string,
+    rows: Row[] | AsyncIterable<Row[]>,
+    options: WriteOptions = {},
+  ): Promise<WriteResult> {
+    const digest = new RowDigest(options.columns, holds);
 
-    const digest = new RowDigest();
+    if (isAsyncBatches(rows)) return this.writeStream(storageRef, rows, digest);
 
     digest.add(rows);
 
@@ -79,14 +96,24 @@ export class Client implements Destination {
 
   /** Reads a table back. A missing table throws. */
   @read
-  async read(storageRef: string): Promise<Row[]> {
-    return this.settle(() => this.driver.read(this.dataset, tableId(parseStorageRef(storageRef))));
+  async read(storageRef: string): Promise<Rows> {
+    const table = tableId(parseStorageRef(storageRef));
+    const rows = await this.settle(() => this.driver.read(this.dataset, table));
+    const fields = await this.settle(() => this.driver.fields(this.dataset, table));
+
+    return nativeRows(
+      rows,
+      fields.map(({ name, description = "" }) => ({ name, type: description })),
+    );
   }
 
-  /** Runs standard SQL in the configured location. Positional parameters are `?`. */
+  /**
+   * Runs standard SQL in the configured location. Positional parameters are `?`.
+   * A numeric, date or timestamp is its exact text, and the array's `columns` name the type.
+   */
   @read
   @write
-  async query(sql: string, params: unknown[] = []): Promise<Row[]> {
+  async query(sql: string, params: unknown[] = []): Promise<Rows> {
     return this.settle(() => this.driver.query(sql, params, this.location));
   }
 
@@ -129,9 +156,11 @@ export class Client implements Destination {
     await this.driver.close();
   }
 
-  private async writeStream(storageRef: string, rows: AsyncIterable<Row[]>): Promise<WriteResult> {
-    const digest = new RowDigest();
-
+  private async writeStream(
+    storageRef: string,
+    rows: AsyncIterable<Row[]>,
+    digest: RowDigest,
+  ): Promise<WriteResult> {
     for await (const batch of rows) digest.add(batch);
 
     return this.replace(storageRef, digest, rows);
@@ -203,12 +232,44 @@ export class Client implements Destination {
   }
 }
 
+/** The description keeps the type for `read`. */
 function fieldOf(column: Column): Field {
-  return { name: column.name, type: bqType(column.type), mode: "NULLABLE" };
+  const [text] = textColumns([column]);
+  const type = bqType(column);
+
+  return {
+    name: column.name,
+    type,
+    mode: "NULLABLE",
+    ...(type.endsWith("NUMERIC")
+      ? { precision: String(column.precision), scale: String(column.scale ?? 0) }
+      : {}),
+    ...(text ? { description: typeName(text) } : {}),
+  };
 }
 
-function bqType(declared: string): string {
-  switch (baseType(declared)) {
+/** A decimal too large for BIGNUMERIC, or of unknown size, stays text. */
+function decimalType({ precision, scale = 0 }: Column): string {
+  if (precision === undefined) return "STRING";
+  if (scale <= 9 && precision - scale <= 29) return "NUMERIC";
+
+  return scale <= 38 && precision - scale <= 38 ? "BIGNUMERIC" : "STRING";
+}
+
+function holds(column: Column, value: string): boolean {
+  return bqType(column) === "STRING" || fitsNative(column, value, 6);
+}
+
+function bqType(column: Column): string {
+  switch (baseType(column.type)) {
+    case "decimal":
+      return decimalType(column);
+    case "timestamptz":
+      return "TIMESTAMP";
+    case "timestamp":
+      return "DATETIME";
+    case "date":
+      return "DATE";
     case "integer":
       return "INT64";
     case "float":
@@ -236,6 +297,7 @@ function line(columns: readonly Column[], row: Row): string {
 
 function cell(column: Column, value: unknown): unknown {
   if (baseType(column.type) === "json" && value instanceof Date) return value.toISOString();
+  if (baseType(column.type) === "timestamptz") return String(value).replace("+00", "+00:00");
 
   return value;
 }

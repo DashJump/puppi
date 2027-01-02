@@ -5,7 +5,7 @@ import { contentHash, deriveSchema, pageKeyFor, pageStorageRef } from "@puppi/ad
 import type { Row } from "@puppi/sdk";
 import { describe, expect, it } from "vite-plus/test";
 
-import { clientOptions, emptyTableSql, integerFromApi } from "../src/driver.js";
+import { clientOptions, emptyTableSql, integerFromApi, typedRows } from "../src/driver.js";
 import connector, { Client } from "../src/index.js";
 import { MemoryDriver } from "./memory.js";
 
@@ -137,6 +137,94 @@ describe("writes", () => {
     });
     expect(await client.read("prod.orders")).toEqual(rows);
     expect(JSON.stringify(driver.loads)).not.toContain(marker);
+  });
+
+  it("loads dates and sized decimals into native columns", async () => {
+    const { client, driver } = harness();
+    const columns = [
+      { name: "price", type: "decimal", precision: 12, scale: 2 },
+      { name: "total", type: "decimal" },
+      { name: "at", type: "timestamptz" },
+      { name: "local", type: "timestamp" },
+      { name: "day", type: "date" },
+    ];
+    const row = {
+      price: "10.50",
+      total: "1.230",
+      at: "2026-06-01 09:00:00.5+00",
+      local: "2026-06-01 09:00:00",
+      day: "2026-06-01",
+    };
+
+    const wide = { name: "wide", type: "decimal", precision: 76, scale: 38 };
+    const wider = { name: "wider", type: "decimal", precision: 77, scale: 38 };
+
+    await client.write("prod.native", [{ ...row, wide: "1", wider: "1" }], {
+      columns: [...columns, wide, wider],
+    });
+
+    const sent = driver.loads[0];
+
+    expect(sent?.fields.map(({ mode: _, name: __, ...field }) => field)).toEqual([
+      { type: "NUMERIC", precision: "12", scale: "2", description: "decimal(12,2)" },
+      { type: "STRING", description: "decimal" },
+      { type: "TIMESTAMP", description: "timestamptz" },
+      { type: "DATETIME", description: "timestamp" },
+      { type: "DATE", description: "date" },
+      { type: "BIGNUMERIC", precision: "76", scale: "38", description: "decimal(76,38)" },
+      { type: "STRING", description: "decimal(77,38)" },
+    ]);
+    expect(JSON.parse(sent?.ndjson ?? "")).toMatchObject({ at: "2026-06-01 09:00:00.5+00:00" });
+
+    const read = await client.read("prod.native");
+
+    expect(read[0]).toMatchObject(row);
+    expect(read.columns).toEqual([...columns, wide, wider]);
+  });
+
+  it("returns the client's date and numeric objects as exact text", () => {
+    const schema = {
+      fields: [
+        { name: "small", type: "NUMERIC" },
+        { name: "at", type: "TIMESTAMP" },
+        { name: "local", type: "DATETIME" },
+        { name: "day", type: "DATE" },
+        { name: "body", type: "JSON" },
+        { name: "none", type: "NUMERIC" },
+      ],
+    };
+    const cells = [
+      "0.0000001",
+      "1798761599123456",
+      "2026-06-01T09:00:00.000001",
+      "2026-12-01",
+      '{"toFixed":1}',
+      null,
+    ];
+    const read = typedRows(
+      // oxlint-disable-next-line no-underscore-dangle -- the parser the client runs on a response
+      BigQuery.mergeSchemaWithRows_(schema, [{ f: cells.map((v) => ({ v })) }], {
+        wrapIntegers: false,
+        parseJSON: true,
+      }) as Row[],
+    );
+
+    expect(read).toEqual([
+      {
+        small: "0.0000001",
+        at: "2026-12-31 23:59:59.123456+00",
+        local: "2026-06-01 09:00:00.000001",
+        day: "2026-12-01",
+        body: { toFixed: 1 },
+        none: null,
+      },
+    ]);
+    expect(read.columns).toEqual([
+      { name: "small", type: "decimal" },
+      { name: "at", type: "timestamptz" },
+      { name: "local", type: "timestamp" },
+      { name: "day", type: "date" },
+    ]);
   });
 
   it("stores one copy when the same rows are written twice", async () => {

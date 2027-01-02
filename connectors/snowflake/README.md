@@ -67,5 +67,15 @@ Snowflake commits each DDL statement on its own, so the rows load into `<table>_
 | boolean | `BOOLEAN` | Boolean |
 | json | `VARIANT` | The JSON value |
 | string | `VARCHAR` | String |
+| decimal with a size up to `(38,37)` | `NUMBER(p,s)` | The exact text |
+| decimal with a larger size or none | `VARCHAR` | The exact text |
+| timestamptz | `TIMESTAMP_TZ(9)` | The exact text, in UTC |
+| timestamp | `TIMESTAMP_NTZ(9)` | The exact text |
+| date | `DATE` | The exact text |
+| uuid | `VARCHAR` | The exact text |
+
+The last six have their type as the column's comment, and `read` returns the types in `columns`. `query` also returns decimals, dates and timestamps as text with their types. A decimal's size comes from the source column, such as Postgres `numeric(12,2)`, or from the asset's `schema`: `{ name: "total", type: "decimal", precision: 12, scale: 2 }`.
+
+A value the column cannot hold, such as `infinity`, `NaN` or year 12026, fails the run with an error that names the column. Cast that column to text in the source query to store such values.
 
 `stats.bytes` is `INFORMATION_SCHEMA.TABLES.BYTES`. Snowflake leaves that null until it records the size, and the adapter reports the null.

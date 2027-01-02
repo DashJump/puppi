@@ -5,14 +5,25 @@
 import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 
-import { BigQuery, type JobLoadMetadata, type Table } from "@google-cloud/bigquery";
-import type { Row } from "@puppi/sdk";
+import {
+  BigQuery,
+  BigQueryDate,
+  BigQueryDatetime,
+  BigQueryTimestamp,
+  type JobLoadMetadata,
+  type Table,
+} from "@google-cloud/bigquery";
+import { nativeRows } from "@puppi/adapter-storage";
+import type { Row, Rows } from "@puppi/sdk";
 
 /** One column in a load job or a `CREATE OR REPLACE` statement. */
 export interface Field {
   name: string;
   type: string;
   mode: "NULLABLE";
+  description?: string;
+  precision?: string;
+  scale?: string;
 }
 
 export interface LoadRequest {
@@ -28,11 +39,12 @@ export interface BigQueryDriver {
   ensureDataset(dataset: string, location: string): Promise<void>;
   load(dataset: string, table: string, request: LoadRequest): Promise<void>;
   replaceEmpty(dataset: string, table: string, fields: Field[], location: string): Promise<void>;
-  read(dataset: string, table: string): Promise<Row[]>;
+  read(dataset: string, table: string): Promise<Rows>;
+  fields(dataset: string, table: string): Promise<Pick<Field, "name" | "description">[]>;
   bytes(dataset: string, table: string): Promise<number | null>;
   drop(dataset: string, table: string): Promise<void>;
   listTables(dataset: string): Promise<string[]>;
-  query(sql: string, params: unknown[], location: string): Promise<Row[]>;
+  query(sql: string, params: unknown[], location: string): Promise<Rows>;
   close(): Promise<void>;
 }
 
@@ -125,6 +137,49 @@ const ROW_OPTIONS = {
   parseJSON: true,
   wrapIntegers: { integerTypeCastFunction: integerFromApi },
 } as const;
+
+/**
+ * Rows with the client's date and `Big` objects as text, and the types those
+ * objects name. A column of nulls has no object, so it has no type.
+ */
+export function typedRows(rows: Row[]): Rows {
+  const types = new Map<string, string>();
+
+  for (const row of rows) {
+    for (const [name, value] of Object.entries(row)) {
+      const found = exactText(value);
+
+      if (!found) continue;
+
+      types.set(name, found.type);
+      row[name] = found.text;
+    }
+  }
+
+  return nativeRows(
+    rows,
+    [...types].map(([name, type]) => ({ name, type })),
+  );
+}
+
+function isBigQueryDecimal(value: unknown): value is { toFixed(): string } {
+  return (
+    typeof value === "object" &&
+    value !== null &&
+    "toFixed" in value &&
+    typeof value.toFixed === "function"
+  );
+}
+
+function exactText(value: unknown): { type: string; text: string } | undefined {
+  if (value instanceof BigQueryDate) return { type: "date", text: value.value };
+  if (value instanceof BigQueryDatetime) return { type: "timestamp", text: value.value };
+  if (value instanceof BigQueryTimestamp) return { type: "timestamptz", text: value.value };
+  // A `Big`, whose class the client does not export. `String(big)` is `1e-7` for a small value.
+  if (isBigQueryDecimal(value)) return { type: "decimal", text: value.toFixed() };
+
+  return undefined;
+}
 
 /** `CREATE OR REPLACE` for a table with no rows. Identifiers are backtick-quoted. */
 export function emptyTableSql(
@@ -219,11 +274,7 @@ export class GoogleBigQueryDriver implements BigQueryDriver {
       sourceFormat: request.sourceFormat,
       writeDisposition: request.writeDisposition,
       schema: {
-        fields: request.fields.map((field) => ({
-          name: field.name,
-          type: field.type,
-          mode: field.mode,
-        })),
+        fields: request.fields,
       },
     };
     const handle = this.handle(dataset, table);
@@ -245,11 +296,20 @@ export class GoogleBigQueryDriver implements BigQueryDriver {
     await this.query(emptyTableSql(this.project, dataset, table, fields), [], location);
   }
 
-  async read(dataset: string, table: string): Promise<Row[]> {
+  async read(dataset: string, table: string): Promise<Rows> {
     return settle(async () => {
       const [rows] = await this.handle(dataset, table).getRows(ROW_OPTIONS);
 
-      return rows as Row[];
+      return typedRows(rows as Row[]);
+    });
+  }
+
+  async fields(dataset: string, table: string): Promise<Pick<Field, "name" | "description">[]> {
+    return settle(async () => {
+      const [metadata] = await this.handle(dataset, table).getMetadata();
+      const fields = (metadata.schema?.fields ?? []) as { name: string; description?: string }[];
+
+      return fields;
     });
   }
 
@@ -284,7 +344,7 @@ export class GoogleBigQueryDriver implements BigQueryDriver {
     });
   }
 
-  async query(sql: string, params: unknown[], location: string): Promise<Row[]> {
+  async query(sql: string, params: unknown[], location: string): Promise<Rows> {
     return settle(async () => {
       const [rows] = await this.client.query({
         query: sql,
@@ -293,7 +353,7 @@ export class GoogleBigQueryDriver implements BigQueryDriver {
         ...(params.length > 0 ? { params } : {}),
       });
 
-      return rows as Row[];
+      return typedRows(rows as Row[]);
     });
   }
 

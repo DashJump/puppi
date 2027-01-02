@@ -54,6 +54,41 @@ describe("reading a materialization back", () => {
     ]);
   });
 
+  it("stores dates and sized decimals in native columns, and query returns their types", async () => {
+    const columns = [
+      { name: "price", type: "decimal", precision: 12, scale: 2 },
+      { name: "total", type: "decimal" },
+      { name: "wide", type: "decimal", precision: 66, scale: 2 },
+      { name: "at", type: "timestamptz" },
+      { name: "local", type: "timestamp" },
+      { name: "day", type: "date" },
+    ];
+    const row = {
+      price: "10.50",
+      total: "1.230",
+      wide: "1.00",
+      at: "2026-06-01 09:00:00.5+00",
+      local: "2026-06-01 09:00:00",
+      day: "2026-06-01",
+    };
+
+    await adapter.write("native.orders", [row], { columns });
+
+    const created = queries.find(
+      ({ sql }) => sql.startsWith("CREATE TABLE") && sql.includes("price"),
+    );
+    const queried = await adapter.query("SELECT * FROM `native`.`orders`");
+
+    expect(created?.sql).toContain(
+      "`price` decimal(12,2) COMMENT 'decimal(12,2)', `total` longtext COMMENT 'decimal', " +
+        "`wide` longtext COMMENT 'decimal(66,2)', `at` datetime(6) COMMENT 'timestamptz', " +
+        "`local` datetime(6) COMMENT 'timestamp', `day` date COMMENT 'date'",
+    );
+    expect(queried[0]).toMatchObject(row);
+    expect(queried.columns).toEqual([columns[0], columns[3], columns[4], columns[5]]);
+    expect((await adapter.read("native.orders")).columns).toEqual(columns);
+  });
+
   it("reads a json date back as an ISO string", async () => {
     const when = new Date("2020-01-01T00:00:00.000Z");
 

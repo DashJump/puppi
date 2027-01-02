@@ -9,8 +9,17 @@
 
 import { createHash } from "node:crypto";
 
-import { type Destination, read, type Row, write, type WriteResult } from "@puppi/sdk";
+import {
+  type Destination,
+  read,
+  type Row,
+  type Rows,
+  write,
+  type WriteOptions,
+  type WriteResult,
+} from "@puppi/sdk";
 
+import { withColumns } from "./columns.js";
 import { RowDigest } from "./contract.js";
 import { isPageKey, PAGE_MARK } from "./pages.js";
 import {
@@ -21,7 +30,17 @@ import {
   writeParquetRows,
 } from "./parquet.js";
 
-export { baseType, contentHash, deriveSchema, RowDigest } from "./contract.js";
+export {
+  columnsOf,
+  DestinationColumns,
+  mergeColumns,
+  nativeRows,
+  textColumns,
+  typeName,
+  withColumns,
+} from "./columns.js";
+export { contentHash, deriveSchema, RowDigest } from "./contract.js";
+export { baseType, fitsNative, scaledRow } from "./values.js";
 export { isPageKey, PAGE_MARK, pageKeyFor } from "./pages.js";
 export { decodeParquet, encodeParquet, SCHEMA_KEY, toArrayBuffer } from "./parquet.js";
 
@@ -146,20 +165,25 @@ export class ObjectStorageAdapter implements Destination {
   ) {}
 
   @write
-  async write(storageRef: string, rows: Row[] | AsyncIterable<Row[]>): Promise<WriteResult> {
-    if (isAsyncBatches(rows)) return this.writeStream(storageRef, rows);
+  async write(
+    storageRef: string,
+    rows: Row[] | AsyncIterable<Row[]>,
+    options: WriteOptions = {},
+  ): Promise<WriteResult> {
+    const digest = new RowDigest(options.columns);
 
-    const digest = new RowDigest();
+    if (isAsyncBatches(rows)) return this.writeStream(storageRef, rows, digest);
+
     digest.add(rows);
 
     return this.publish(storageRef, digest, encodeParquet(rows, digest.schema()));
   }
 
   @read
-  async read(storageRef: string): Promise<Row[]> {
-    const { rows } = await decodeParquet(await this.store.get(objectKey(storageRef)));
+  async read(storageRef: string): Promise<Rows> {
+    const { rows, schema } = await decodeParquet(await this.store.get(objectKey(storageRef)));
 
-    return rows;
+    return withColumns(rows, schema);
   }
 
   /**
@@ -194,9 +218,11 @@ export class ObjectStorageAdapter implements Destination {
   }
 
   /** One page at a time into a buffer, then one put. The iterable is read twice. */
-  private async writeStream(storageRef: string, rows: AsyncIterable<Row[]>): Promise<WriteResult> {
-    const digest = new RowDigest();
-
+  private async writeStream(
+    storageRef: string,
+    rows: AsyncIterable<Row[]>,
+    digest: RowDigest,
+  ): Promise<WriteResult> {
     for await (const batch of rows) digest.add(batch);
 
     const bytes = await this.encodeBatches(rows, digest.schema(), digest.count);

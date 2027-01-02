@@ -84,6 +84,42 @@ describe("column values", () => {
     ).toBeNull();
   });
 
+  it("keeps a date as text, and reads a zero date as null", () => {
+    const typeCast = cast();
+    const at = "2026-12-31 23:59:59.123456";
+
+    expect(
+      typeCast(
+        field("DATETIME", () => at),
+        unreached,
+      ),
+    ).toBe(at);
+    expect(
+      typeCast(
+        field("DATE", () => "2026-12-31"),
+        unreached,
+      ),
+    ).toBe("2026-12-31");
+    expect(
+      typeCast(
+        field("DATETIME", () => "0000-00-00 00:00:00"),
+        unreached,
+      ),
+    ).toBeNull();
+    expect(
+      typeCast(
+        field("DATE", () => "2026-00-10"),
+        unreached,
+      ),
+    ).toBeNull();
+    expect(
+      typeCast(
+        field("DATE", () => null),
+        unreached,
+      ),
+    ).toBeNull();
+  });
+
   it("leaves JSON to the driver, including MariaDB's LONG_BLOB form", () => {
     const typeCast = cast();
     const parsed = { a: true };
@@ -111,6 +147,10 @@ describe("column values", () => {
     ).toEqual(parsed);
   });
 });
+
+function unreached(): never {
+  throw new Error("next");
+}
 
 function field(
   type: string,

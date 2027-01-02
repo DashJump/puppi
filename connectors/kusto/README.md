@@ -55,6 +55,23 @@ const rows = await client.query(
 );
 ```
 
+## Column types
+
+The types are JSON in the table's docstring, and `read` returns them in `columns`.
+
+| Type | Kusto column |
+| --- | --- |
+| `decimal` with a size up to 34 digits | `decimal` |
+| `decimal` with a larger size or none | `string`, the exact text |
+| `timestamptz`, `timestamp`, `date` | `datetime`, in UTC |
+| `uuid` | `guid` |
+
+A decimal's size comes from the source column, such as Postgres `numeric(12,2)`, or from the asset's `schema`: `{ name: "total", type: "decimal", precision: 12, scale: 2 }`.
+
+A value the column cannot hold, such as `infinity`, `NaN` or year 12026, fails the run with an error that names the column. Cast that column to text in the source query to store such values.
+
+`query` returns a `datetime` as `timestamptz` text and a `decimal` as text without its size, so declare the size in the `schema` of a model that selects one. A missing value in a `string` decimal column is stored as `""`, because a Kusto string cannot be null, and `read` returns it as null.
+
 ## Permissions
 
 The app identity needs rights to create tables, create a JSON ingestion mapping, stream ingest, query, rename tables, and drop tables in that database.

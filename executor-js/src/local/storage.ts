@@ -4,7 +4,7 @@
  * The wrapper covers user code and a destination's `deliver`, not only `main.ts`.
  */
 
-import type { Row, StorageAdapter, TableStorage, WriteResult } from "@puppi/sdk";
+import type { Rows, StorageAdapter, TableStorage, WriteResult } from "@puppi/sdk";
 
 import { TerminalError } from "../errors.js";
 
@@ -60,8 +60,8 @@ export function noStorage(assetKey: string, reason: string): TableStorage {
 
   return {
     write: (): Promise<WriteResult> => refuse("writes"),
-    read: (): Promise<Row[]> => refuse("reads a materialization"),
-    query: (): Promise<Row[]> => refuse("calls ctx.query()"),
+    read: (): Promise<Rows> => refuse("reads a materialization"),
+    query: (): Promise<Rows> => refuse("calls ctx.query()"),
     drop: (): Promise<void> => refuse("drops a materialization"),
     close: (): Promise<void> => Promise.resolve(),
   };

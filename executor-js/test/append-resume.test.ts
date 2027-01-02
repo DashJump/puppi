@@ -474,6 +474,59 @@ describe("append page seals", () => {
     ]);
   });
 
+  it("resumes with the batch types without fetching the staged rows", async () => {
+    const events: ExecutorEvent[] = [];
+    const append = { mode: "append" };
+    const columns = [{ name: "total", type: "decimal", precision: 9, scale: 2 }];
+    const first = new Shim(
+      executorInput(),
+      memoryAdapter(new Map()),
+      "live",
+      (event) => events.push(event),
+      undefined,
+      append,
+    );
+    first.checkpoint({ page: "p2" });
+    await first.emit([{ total: "12.34" }], { columns });
+
+    const checkpoint = lastCheckpoint(events);
+    const input = { ...executorInput(), checkpoint };
+    const resumed = new Shim(
+      input,
+      memoryAdapter(new Map()),
+      "live",
+      () => undefined,
+      undefined,
+      append,
+    );
+    await resumed.finish();
+    expect(resumed.columns).toEqual(columns);
+    expect(resumed.checkpointState).toEqual({ page: "p2" });
+
+    const missing = { ...input, checkpoint: { [PAGE_LIST]: checkpoint?.[PAGE_LIST] } };
+    expect(
+      () => new Shim(missing, memoryAdapter(new Map()), "live", () => undefined, undefined, append),
+    ).toThrow("Restart the append run");
+  });
+
+  it("counts the column types against the checkpoint limit before staging", async () => {
+    const tables = new Map<string, Row[]>();
+    const ctx = new Shim(
+      executorInput(),
+      memoryAdapter(tables),
+      "live",
+      () => undefined,
+      undefined,
+      { mode: "append" },
+    );
+    ctx.checkpoint({ page: "p2" });
+    const name = "x".repeat(16384);
+    await expect(
+      ctx.emit([{ [name]: "1" }], { columns: [{ name, type: "decimal" }] }),
+    ).rejects.toThrow("a checkpoint is a position");
+    expect(tables.size).toBe(0);
+  });
+
   it("does not stage a full_refresh checkpoint", async () => {
     const tables = new Map<string, Row[]>();
     const events: ExecutorEvent[] = [];

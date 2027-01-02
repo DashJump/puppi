@@ -8,6 +8,7 @@ import type { SnowflakeSession } from "../src/index.js";
 interface ColumnDef {
   name: string;
   type: string;
+  comment: string | undefined;
 }
 
 interface Table {
@@ -98,7 +99,7 @@ export class MemorySnowflake implements SnowflakeSession {
     const located = tableParts(name.name);
     const table = this.requireTable(located);
     const columnNames = quotedNames(into.slice(paren + 1, into.lastIndexOf(")")));
-    const expressions = head.slice(selectAt + " select ".length).split(", ");
+    const expressions = head.slice(selectAt + " select ".length).split(/, (?=COLUMN|PARSE|TO_)/);
 
     if (columnNames.join("\0") !== table.columns.map((column) => column.name).join("\0")) {
       throw new Error(`insert columns do not match ${located.table}`);
@@ -219,6 +220,14 @@ export class MemorySnowflake implements SnowflakeSession {
     const catalog = parseName(sql, fromAt + " from ".length).name;
     const database = catalogDatabase(catalog);
     const schema = boundString(binds, 0);
+
+    if (catalog.at(-1) === "COLUMNS") {
+      const table = this.requireTable({ database, schema, table: boundString(binds, 1) });
+
+      return table.columns.flatMap(({ name, comment }) =>
+        comment === undefined ? [] : [{ name, type: comment }],
+      );
+    }
 
     if (lowered.includes('bytes as "bytes"')) {
       const table = this.tables.get(tableKey({ database, schema, table: boundString(binds, 1) }));
@@ -343,11 +352,12 @@ function parseColumns(body: string): ColumnDef[] {
   const columns: ColumnDef[] = [];
 
   for (const match of body.matchAll(
-    /"((?:[^"]|"")*)"\s+(NUMBER\(38,0\)|FLOAT|BOOLEAN|VARIANT|VARCHAR)/gi,
+    /"((?:[^"]|"")*)"\s+(NUMBER\(\d+,\d+\)|TIMESTAMP_TZ\(9\)|TIMESTAMP_NTZ\(9\)|DATE|FLOAT|BOOLEAN|VARIANT|VARCHAR)(?:\s+COMMENT\s+'([^']*)')?/gi,
   )) {
     columns.push({
       name: (match[1] ?? "").replaceAll('""', '"'),
       type: (match[2] ?? "").toUpperCase(),
+      comment: match[3],
     });
   }
 
@@ -383,7 +393,10 @@ function placeholderGroups(values: string): number[] {
 }
 
 function applyExpression(expression: string, rowBinds: readonly unknown[]): unknown {
-  const match = /^(?:PARSE_JSON\()?COLUMN(\d+)\)?$/.exec(expression.trim());
+  const match =
+    /^(?:COLUMN|PARSE_JSON\(COLUMN|TO_NUMBER\(COLUMN|TO_DATE\(COLUMN|TO_TIMESTAMP_N?TZ\(COLUMN)(\d+)/.exec(
+      expression.trim(),
+    );
   const position = match?.[1];
 
   if (!position) throw new Error(`unrecognized select expression: ${expression}`);
@@ -401,7 +414,8 @@ function checkValue(column: ColumnDef, value: unknown): void {
   if (value === null || column.type === "VARIANT") return;
 
   const ok =
-    (column.type === "VARCHAR" && typeof value === "string") ||
+    (/^(VARCHAR|DATE|TIMESTAMP.*|NUMBER.*[1-9]\))$/.test(column.type) &&
+      typeof value === "string") ||
     ((column.type === "NUMBER(38,0)" || column.type === "FLOAT") && typeof value === "number") ||
     (column.type === "BOOLEAN" && typeof value === "boolean");
 

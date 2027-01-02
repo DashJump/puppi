@@ -59,6 +59,7 @@ export type {
   PutObjectResult,
   StorageAdapter,
   TableStorage,
+  WriteOptions,
   WriteResult,
 } from "./storage.js";
 export { connectorScaffold } from "./connector.js";
@@ -97,6 +98,7 @@ export type {
   Declaration,
   DeclaredChecks,
   DestinationDeclaration,
+  EmitOptions,
   FetchedPage,
   FileAsset,
   FileRef,
@@ -117,6 +119,7 @@ export type {
   Registry,
   Row,
   RowOf,
+  Rows,
   Schedule,
   SourceDeclaration,
   TableRef,

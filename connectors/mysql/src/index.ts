@@ -3,14 +3,26 @@ import { createHash } from "node:crypto";
 import {
   baseType,
   commitStorageRef,
+  fitsNative,
   isPageKey,
+  nativeRows,
   PAGE_MARK,
   pageIndexRef,
   pageStorageRef,
   RowDigest,
+  typeName,
 } from "@puppi/adapter-storage";
-import { type Column, type Destination, read, type Row, write, type WriteResult } from "@puppi/sdk";
-import { createPool, type Pool, type PoolOptions } from "mysql2/promise";
+import {
+  type Column,
+  type Destination,
+  read,
+  type Row,
+  type Rows,
+  write,
+  type WriteOptions,
+  type WriteResult,
+} from "@puppi/sdk";
+import { createPool, type FieldPacket, type Pool, type PoolOptions } from "mysql2/promise";
 
 import connector from "./define.js";
 
@@ -36,7 +48,9 @@ const ROW_ID = "_puppi_row";
  * round if it became a number, so it stays a string. TINYINT(1) is MySQL's
  * boolean, and a 0/1 would change the column type on read. JSON is left to
  * the driver: MariaDB reports it as LONG_BLOB with `extendedFormat` `json`,
- * and `next()` parses that and MySQL's JSON type.
+ * and `next()` parses that and MySQL's JSON type. A DATE or DATETIME stays
+ * text, because a `Date` drops microseconds and reads it in the worker's time
+ * zone. A zero date is not a date, so it is null.
  */
 const typeCast: PoolOptions["typeCast"] = (field, next) => {
   if (field.type === "TINY" && field.length === 1) {
@@ -55,8 +69,38 @@ const typeCast: PoolOptions["typeCast"] = (field, next) => {
     return Number.isSafeInteger(parsed) ? parsed : value;
   }
 
+  if (field.type === "DATE" || field.type === "DATETIME") {
+    const value = field.string();
+
+    return value === null || /^0000|-00/.test(value) ? null : value;
+  }
+
   return next();
 };
+
+/** Protocol type codes of the columns whose JavaScript values do not say what they were. */
+const FIELD_TYPES = new Map([
+  [10, "date"],
+  [12, "timestamp"],
+  [246, "decimal"],
+]);
+
+const UNSIGNED = 32;
+
+const ZONED = "timestamptz";
+
+/** A decimal's display length counts its sign and its point. */
+function fieldColumn({ name, columnType, columnLength, decimals, flags }: FieldPacket): Column[] {
+  const type = FIELD_TYPES.get(columnType ?? -1);
+
+  if (type === undefined) return [];
+  if (type !== "decimal" || columnLength === undefined) return [{ name, type }];
+
+  const scale = decimals ?? 0;
+  const sign = (Number(flags) & UNSIGNED) === 0 ? 1 : 0;
+
+  return [{ name, type, precision: columnLength - sign - (scale > 0 ? 1 : 0), scale }];
+}
 
 interface StorageRef {
   schema: string;
@@ -83,8 +127,24 @@ function quote(identifier: string): string {
   return `\`${identifier.replaceAll("`", "``")}\``;
 }
 
-function sqlType(declared: string): string {
-  switch (baseType(declared)) {
+function supportsDecimal({ precision, scale = 0 }: Column): boolean {
+  return precision !== undefined && precision <= 65 && scale <= 30;
+}
+
+function holds(column: Column, value: string): boolean {
+  if (column.type === "decimal" && !supportsDecimal(column)) return true;
+  return fitsNative(column, value, 6);
+}
+
+/**
+ * The comment keeps the type for `read`. MySQL has no zoned type without
+ * TIMESTAMP's 2038 limit, so a `timestamptz` is a DATETIME in UTC.
+ */
+function sqlType(column: Column): string {
+  const type = baseType(column.type);
+  const comment = `COMMENT '${typeName(column)}'`;
+
+  switch (type) {
     case "integer":
       return "bigint";
     case "float":
@@ -93,6 +153,15 @@ function sqlType(declared: string): string {
       return "boolean";
     case "json":
       return "json";
+    case "decimal":
+      return `${supportsDecimal(column) ? typeName(column) : "longtext"} ${comment}`;
+    case "timestamptz":
+    case "timestamp":
+      return `datetime(6) ${comment}`;
+    case "date":
+      return `date ${comment}`;
+    case "uuid":
+      return `longtext ${comment}`;
     default:
       return "longtext";
   }
@@ -101,7 +170,9 @@ function sqlType(declared: string): string {
 function toParam(column: Column, value: unknown): unknown {
   if (value === undefined || value === null) return null;
 
-  return column.type.startsWith("json") ? JSON.stringify(value) : value;
+  if (column.type.startsWith("json")) return JSON.stringify(value);
+
+  return baseType(column.type) === "timestamptz" ? (value as string).replace("+00", "") : value;
 }
 
 /**
@@ -123,7 +194,7 @@ function tableBody(observed: Column[]): string {
 
   const columns =
     observed.length > 0
-      ? observed.map((column) => `${quote(column.name)} ${sqlType(column.type)}`)
+      ? observed.map((column) => `${quote(column.name)} ${sqlType(column)}`)
       : [`${quote("_empty")} boolean`];
 
   columns.push(`${quote(ROW_ID)} bigint unsigned auto_increment primary key`);
@@ -397,10 +468,15 @@ class MysqlAdapter implements Destination {
    * twice: once for the schema, then again for the inserts.
    */
   @write
-  async write(storageRef: string, rows: Row[] | AsyncIterable<Row[]>): Promise<WriteResult> {
-    if (isAsyncBatches(rows)) return this.writeStream(storageRef, rows);
+  async write(
+    storageRef: string,
+    rows: Row[] | AsyncIterable<Row[]>,
+    options: WriteOptions = {},
+  ): Promise<WriteResult> {
+    const digest = new RowDigest(options.columns, holds);
 
-    const digest = new RowDigest();
+    if (isAsyncBatches(rows)) return this.writeStream(storageRef, rows, digest);
+
     digest.add(rows);
 
     return this.replace(storageRef, digest, (target) =>
@@ -410,22 +486,27 @@ class MysqlAdapter implements Destination {
     );
   }
 
-  /** Runs the caller's SQL, which may read or write. Placeholders are `?`. Backs `ctx.query()`. */
+  /**
+   * Runs the caller's SQL, which may read or write. Placeholders are `?`. Backs `ctx.query()`.
+   * A `DATE`, `DATETIME` or `DECIMAL` is its exact text, and the array's `columns` name the type.
+   */
   @read
   @write
-  async query(sql: string, params: unknown[] = []): Promise<Row[]> {
-    const [rows] = await this.pool.query(sql, params);
+  async query(sql: string, params: unknown[] = []): Promise<Rows> {
+    const [rows, fields] = await this.pool.query(sql, params);
 
-    return Array.isArray(rows) ? (rows as Row[]) : [];
+    if (!Array.isArray(rows)) return [];
+
+    return nativeRows(rows as Row[], await this.columnsOf(fields ?? []));
   }
 
   /** Reads a table back, without `_puppi_row`. How a destination re-emits its upstream. */
   @read
-  async read(storageRef: string): Promise<Row[]> {
+  async read(storageRef: string): Promise<Rows> {
     const { schema, table } = parseStorageRef(storageRef);
-    const rows = await this.query(`SELECT * FROM ${quote(schema)}.${quote(table)}`);
+    const rows = await this.run(`SELECT * FROM ${quote(schema)}.${quote(table)}`);
 
-    return rows.map(withoutRowId);
+    return nativeRows(rows.map(withoutRowId), await this.comments(schema, table));
   }
 
   /**
@@ -456,10 +537,57 @@ class MysqlAdapter implements Destination {
     await this.pool.end();
   }
 
-  /** Schema pass is done. The swap commits the new table over the previous one. */
-  private async writeStream(storageRef: string, rows: AsyncIterable<Row[]>): Promise<WriteResult> {
-    const digest = new RowDigest();
+  private async run(sql: string, params: unknown[] = []): Promise<Row[]> {
+    const [rows] = await this.pool.query(sql, params);
 
+    return rows as Row[];
+  }
+
+  private async comments(schema: string, table: string): Promise<Column[]> {
+    const rows = await this.run(
+      `SELECT column_name AS name, column_comment AS type FROM information_schema.columns WHERE table_schema = ? AND table_name = ? ORDER BY ordinal_position`,
+      [schema, table],
+    );
+
+    return rows as unknown as Column[];
+  }
+
+  /** A DATETIME does not say whether it is a `timestamptz` in UTC. The comment `write` left does. */
+  private async columnsOf(fields: readonly FieldPacket[]): Promise<Column[]> {
+    const tables = new Map<string, Promise<Column[]>>();
+    const columns = new Map<string, Column>();
+
+    for (const field of fields) {
+      columns.delete(field.name);
+
+      for (const column of fieldColumn(field)) {
+        const { schema, orgTable, orgName } = field;
+        let type = column.type;
+
+        if (type === "timestamp" && schema && orgTable) {
+          const key = JSON.stringify([schema, orgTable]);
+          const comments = tables.get(key) ?? this.comments(schema, orgTable);
+
+          tables.set(key, comments);
+
+          if ((await comments).some((found) => found.name === orgName && found.type === ZONED)) {
+            type = ZONED;
+          }
+        }
+
+        columns.set(field.name, { ...column, type });
+      }
+    }
+
+    return [...columns.values()];
+  }
+
+  /** Schema pass is done. The swap commits the new table over the previous one. */
+  private async writeStream(
+    storageRef: string,
+    rows: AsyncIterable<Row[]>,
+    digest: RowDigest,
+  ): Promise<WriteResult> {
     for await (const batch of rows) digest.add(batch);
 
     return this.replace(storageRef, digest, (target) =>
@@ -528,7 +656,7 @@ class MysqlAdapter implements Destination {
   }
 
   private async tableExists(schema: string, table: string): Promise<boolean> {
-    const rows = await this.query(
+    const rows = await this.run(
       `SELECT 1 AS present FROM information_schema.tables WHERE table_schema = ? AND table_name = ? LIMIT 1`,
       [schema, table],
     );
@@ -537,7 +665,7 @@ class MysqlAdapter implements Destination {
   }
 
   private async relationBytes(schema: string, table: string): Promise<number | null> {
-    const rows = await this.query(
+    const rows = await this.run(
       `SELECT COALESCE(data_length + index_length, 0) AS bytes FROM information_schema.tables WHERE table_schema = ? AND table_name = ?`,
       [schema, table],
     );
@@ -562,7 +690,7 @@ class MysqlAdapter implements Destination {
 
   private async siblingNames(schema: string, table: string): Promise<string[]> {
     const prefix = `${table}${PAGE_MARK}`;
-    const found = await this.query(
+    const found = await this.run(
       `SELECT table_name FROM information_schema.tables WHERE table_schema = ? AND LEFT(table_name, CHAR_LENGTH(?)) = ?`,
       [schema, prefix, prefix],
     );

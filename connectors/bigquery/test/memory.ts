@@ -5,6 +5,7 @@ import type { BigQueryDriver, Field, LoadRequest } from "../src/driver.js";
 interface Stored {
   rows: Row[];
   bytes: number;
+  fields: Field[];
 }
 
 export interface RecordedLoad {
@@ -47,7 +48,11 @@ export class MemoryDriver implements BigQueryDriver {
             .split("\n")
             .map((line) => JSON.parse(line) as Row);
 
-    this.tables.set(key(dataset, table), { rows, bytes: Buffer.byteLength(ndjson) });
+    this.tables.set(key(dataset, table), {
+      rows,
+      bytes: Buffer.byteLength(ndjson),
+      fields: request.fields,
+    });
     this.loads.push({
       dataset,
       table,
@@ -65,7 +70,7 @@ export class MemoryDriver implements BigQueryDriver {
     fields: Field[],
     location: string,
   ): Promise<void> {
-    this.tables.set(key(dataset, table), { rows: [], bytes: 0 });
+    this.tables.set(key(dataset, table), { rows: [], bytes: 0, fields });
     this.empties.push({ dataset, table, fields, location });
   }
 
@@ -77,6 +82,10 @@ export class MemoryDriver implements BigQueryDriver {
     }
 
     return found.rows;
+  }
+
+  async fields(dataset: string, table: string): Promise<Field[]> {
+    return this.tables.get(key(dataset, table))?.fields ?? [];
   }
 
   async bytes(dataset: string, table: string): Promise<number | null> {

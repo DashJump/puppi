@@ -7,12 +7,23 @@ import { Buffer } from "node:buffer";
 import {
   commitStorageRef,
   isPageKey,
+  nativeRows,
   pageIndexRef,
   pageStorageRef,
   parseStorageRef,
   RowDigest,
+  textColumns,
 } from "@puppi/adapter-storage";
-import { read, write, type Column, type Destination, type Row, type WriteResult } from "@puppi/sdk";
+import {
+  type Column,
+  type Destination,
+  read,
+  type Row,
+  type Rows,
+  write,
+  type WriteOptions,
+  type WriteResult,
+} from "@puppi/sdk";
 
 import connector from "./define.js";
 import { readSettings, sdkDriver, type KustoDriver } from "./driver.js";
@@ -20,9 +31,11 @@ import {
   createMapping,
   createTable,
   dropTable,
+  holds,
   MAPPING_NAME,
   readQuery,
   renameTable,
+  showDocString,
   showRelated,
   showTable,
   swapTables,
@@ -64,22 +77,29 @@ class KustoAdapter implements Destination {
    * after that, and a read in that second can miss them.
    */
   @write
-  async write(storageRef: string, rows: Row[] | AsyncIterable<Row[]>): Promise<WriteResult> {
+  async write(
+    storageRef: string,
+    rows: Row[] | AsyncIterable<Row[]>,
+    options: WriteOptions = {},
+  ): Promise<WriteResult> {
     parseStorageRef(storageRef);
 
-    if (isAsyncBatches(rows)) return this.writeStream(storageRef, rows);
+    const digest = new RowDigest(options.columns, holds);
 
-    const digest = new RowDigest();
+    if (isAsyncBatches(rows)) return this.writeStream(storageRef, rows, digest);
 
     digest.add(rows);
 
     return this.replace(storageRef, digest, rows);
   }
 
-  /** Runs KQL in the configured database. Management commands start with `.`. */
+  /**
+   * Runs KQL in the configured database. Management commands start with `.`.
+   * A `datetime` or `decimal` is its exact text, and the array's `columns` name the type.
+   */
   @read
   @write
-  async query(kql: string, params: unknown[] = []): Promise<Row[]> {
+  async query(kql: string, params: unknown[] = []): Promise<Rows> {
     if (params.length > 0) throw new Error("kusto query takes no positional parameters");
 
     return this.attempt(() => this.driver.query(this.database, kql));
@@ -87,10 +107,24 @@ class KustoAdapter implements Destination {
 
   /** Reads the table named by `storageRef`. A missing table throws. */
   @read
-  async read(storageRef: string): Promise<Row[]> {
+  async read(storageRef: string): Promise<Rows> {
     parseStorageRef(storageRef);
 
-    return this.attempt(() => this.driver.query(this.database, readQuery(storageRef)));
+    const rows = await this.attempt(() => this.driver.query(this.database, readQuery(storageRef)));
+    const doc = (await this.management(showDocString(storageRef)))[0]?.["DocString"];
+
+    if (typeof doc !== "string" || doc === "") return rows;
+
+    const columns = JSON.parse(doc) as Column[];
+
+    // A Kusto string cannot be null: a missing value is stored as "".
+    for (const row of rows) {
+      for (const { name } of columns) {
+        if (row[name] === "") row[name] = null;
+      }
+    }
+
+    return nativeRows(rows, columns);
   }
 
   /**
@@ -128,9 +162,11 @@ class KustoAdapter implements Destination {
     await this.attempt(() => this.driver.close());
   }
 
-  private async writeStream(storageRef: string, rows: AsyncIterable<Row[]>): Promise<WriteResult> {
-    const digest = new RowDigest();
-
+  private async writeStream(
+    storageRef: string,
+    rows: AsyncIterable<Row[]>,
+    digest: RowDigest,
+  ): Promise<WriteResult> {
     for await (const batch of rows) digest.add(batch);
 
     return this.replace(storageRef, digest, rows);
@@ -148,7 +184,7 @@ class KustoAdapter implements Destination {
 
     await this.management(dropTable(incoming));
     await this.management(dropTable(previous));
-    await this.management(createTable(incoming, observed));
+    await this.management(createTable(incoming, observed, textColumns(observed)));
 
     if (observed.length > 0 && digest.count > 0) {
       await this.management(createMapping(incoming, observed));

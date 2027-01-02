@@ -40,6 +40,24 @@ const rows = await client.query(
 
 An integer that fits in a safe JavaScript integer comes back as a number. A wider `INT64` comes back as a decimal string. JSON columns come back as parsed JSON. A `Date` written in a JSON column comes back as its ISO string.
 
+Each of these columns has its type as the column's description, and `read` returns the types in `columns`.
+
+| Type | BigQuery column |
+| --- | --- |
+| `decimal` with up to 29 digits before the point and 9 after | `NUMERIC(p,s)` |
+| `decimal` with up to 38 digits before the point and 38 after | `BIGNUMERIC(p,s)` |
+| `decimal` with a larger size or none | `STRING`, the exact text |
+| `timestamptz` | `TIMESTAMP` |
+| `timestamp` | `DATETIME` |
+| `date` | `DATE` |
+| `uuid` | `STRING` |
+
+A decimal's size comes from the source column, such as Postgres `numeric(12,2)`, or from the asset's `schema`: `{ name: "total", type: "decimal", precision: 12, scale: 2 }`.
+
+A value the column cannot hold, such as `infinity`, `NaN` or year 12026, fails the run with an error that names the column. Cast that column to text in the source query to store such values.
+
+`query` and `read` return these columns as text, because a JavaScript number or `Date` rounds them. A `query` result has no decimal size, so declare one in the `schema` of a model that selects a `NUMERIC` column. A `query` column with only nulls has no type.
+
 An empty write creates the table with one column, `_empty` BOOL, and zero rows. The next write replaces that table.
 
 `drop` removes the table, a leftover commit marker, and append pages. A second drop is a no-op. `drop` with `{ pages: false }` leaves the pages. Reading a missing table throws, with `status` 404 when BigQuery reports that. A 429 or a 5xx keeps that numeric `status`.

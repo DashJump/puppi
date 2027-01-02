@@ -13,7 +13,7 @@ export interface Recorded {
 export class MemoryKusto implements KustoDriver {
   readonly calls: Recorded[] = [];
   failIngest = false;
-  private readonly tables = new Map<string, Row[]>();
+  private readonly tables = new Map<string, { rows: Row[]; doc: string }>();
 
   async query(database: string, kql: string): Promise<Row[]> {
     this.calls.push({ kind: "query", database, text: kql });
@@ -36,6 +36,10 @@ export class MemoryKusto implements KustoDriver {
 
     if (command.startsWith(".show tables | where TableName == ")) {
       const name = readString(command, "TableName == ");
+
+      if (command.endsWith(" | project DocString")) {
+        return [{ DocString: this.tables.get(name)?.doc ?? "" }];
+      }
 
       return this.tables.has(name) ? [{ TableName: name }] : [];
     }
@@ -65,7 +69,10 @@ export class MemoryKusto implements KustoDriver {
       if (!name) throw new Error(`missing table in ${command}`);
       if (this.tables.has(name)) throw new Error(`table ${name} already exists`);
 
-      this.tables.set(name, []);
+      this.tables.set(name, {
+        rows: [],
+        doc: command.includes("docstring=") ? readString(command, "docstring=") : "",
+      });
       return [];
     }
 
@@ -97,17 +104,22 @@ export class MemoryKusto implements KustoDriver {
 
     if (!existing) throw new Error(`missing table ${batch.table}`);
 
-    existing.push(...rows);
+    // The cluster stores a missing string as "". Only typed columns are modelled.
+    const text = existing.doc === "" ? [] : (JSON.parse(existing.doc) as { name: string }[]);
+
+    for (const row of rows) for (const { name } of text) row[name] ??= "";
+
+    existing.rows.push(...rows);
   }
 
   async close(): Promise<void> {}
 
   private rows(name: string): Row[] {
-    const rows = this.tables.get(name);
+    const table = this.tables.get(name);
 
-    if (!rows) throw new Error(`missing table ${name}`);
+    if (!table) throw new Error(`missing table ${name}`);
 
-    return rows.map((row) => structuredClone(row));
+    return table.rows.map((row) => structuredClone(row));
   }
 
   private rename(names: string[]): Row[] {
@@ -121,15 +133,15 @@ export class MemoryKusto implements KustoDriver {
 
       if (!from || !to || !next.has(from)) throw new Error(`missing table ${from}`);
 
-      const rows = next.get(from) ?? [];
+      const table = next.get(from)!;
 
       next.delete(from);
-      next.set(to, rows);
+      next.set(to, table);
     }
 
     this.tables.clear();
 
-    for (const [name, rows] of next) this.tables.set(name, rows);
+    for (const [name, table] of next) this.tables.set(name, table);
 
     return [];
   }
