@@ -5,7 +5,7 @@
  * it with one JSON object on stdin and newline-delimited events on stdout.
  */
 
-import { contentHash, deriveSchema } from "@puppi/adapter-storage";
+import { RowDigest } from "@puppi/adapter-storage";
 import type { Row } from "@puppi/sdk";
 
 import { declarationOf, loadRegistry } from "../bundle.js";
@@ -33,16 +33,16 @@ async function runLocal(input: LocalInput): Promise<LocalResultEvent> {
   const registry = await loadRegistry(input.bundle_ref);
   const declaration = declarationOf(registry, input.asset_key);
   const pool = new AdapterPool(input, registry.adapters);
-  const adapter = storageFor(input, pool);
-  // `live`, not the binding's mode: `emit` has to work for the run to show
-  // anything, and it is this adapter, not the mode, that makes a write
-  // impossible.
-  const shim = new Shim(input, adapter, "live", emit, pool, {
-    mode: typeof declaration.config["mode"] === "string" ? declaration.config["mode"] : undefined,
-    columns: declaration.schema?.columns ?? [],
-  });
-
   try {
+    const adapter = storageFor(input, pool);
+    // `live`, not the binding's mode: `emit` has to work for the run to show
+    // anything, and it is this adapter, not the mode, that makes a write
+    // impossible.
+    const shim = new Shim(input, adapter, "live", emit, pool, {
+      mode: typeof declaration.config["mode"] === "string" ? declaration.config["mode"] : undefined,
+      columns: declaration.schema?.columns ?? [],
+    });
+
     try {
       await produce(declaration, shim, adapter);
     } catch (error) {
@@ -51,26 +51,14 @@ async function runLocal(input: LocalInput): Promise<LocalResultEvent> {
       if (!isUnchanged(error) && !shim.unchangedSignaled) throw error;
     }
 
-    if (shim.unchangedSignaled) {
-      return {
-        event: "local_result",
-        asset_key: input.asset_key,
-        role: declaration.role,
-        row_count: 0,
-        sample: [],
-        observed_schema: [],
-        declared_schema: declaration.schema?.columns ?? null,
-        contract: evaluateContract(declaration.schema?.columns ?? null, []),
-        content_hash: contentHash([]),
-        check_results: [],
-        checks_error: null,
-      };
-    }
-
-    const rows = shim.collect();
-    const observed = deriveSchema(rows, shim.columns).map(({ name, type }) => ({ name, type }));
+    const rows = shim.unchangedSignaled ? [] : shim.collect();
+    const digest = new RowDigest(shim.columns);
+    digest.add(rows);
+    const observed = digest.schema().map(({ name, type }) => ({ name, type }));
     const declared = declaration.schema?.columns ?? null;
-    const checked = await check(declaration, rows, adapter);
+    const checked = shim.unchangedSignaled
+      ? { check_results: [], checks_error: null }
+      : await check(declaration, rows, adapter);
 
     return {
       event: "local_result",
@@ -81,7 +69,7 @@ async function runLocal(input: LocalInput): Promise<LocalResultEvent> {
       observed_schema: observed,
       declared_schema: declared,
       contract: evaluateContract(declared, observed),
-      content_hash: contentHash(rows, shim.columns),
+      content_hash: digest.hash(),
       ...checked,
     };
   } finally {

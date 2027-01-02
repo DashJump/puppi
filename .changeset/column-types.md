@@ -9,6 +9,10 @@
 
 A column keeps its source type when rows are emitted. Rows a connector returns can carry `columns`, and `ctx.emit(rows)` passes them to storage. The new type names are `decimal`, `timestamptz`, `timestamp`, `date` and `uuid`.
 
+**Breaking:** Restart unfinished append runs after upgrading. Checkpoints now include the column types once for all staged pages. The types and the producer's position together must fit in 16 KiB. The executor rejects a checkpoint that lists pages without their column metadata.
+
+Use the exact column type in schema contracts. A `string` or `json` declaration does not match a `date`, even though the row carries the date as text.
+
 `.map()` drops the types. Pass them on with `ctx.emit(mapped, { columns: rows.columns })`. Rows without `columns` are typed from their values, as before.
 
 An attempt now fails and names the column when two batches give it different types, or when a value does not match its type.

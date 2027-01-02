@@ -71,22 +71,7 @@ const DDL = [
   "shipped_at timestamp with time zone",
 ];
 
-/** `bson` is the filesystem returning a stored `Date` as a `Date`, which MongoDB does. */
-type Storage = "postgres" | "filesystem" | "bson";
-
-const BSON = `
-  const { filesystem } = storageAdapters;
-  const iso = /^\\d{4}-\\d{2}-\\d{2}T.*Z$/;
-  storageAdapters.filesystem = { ...filesystem, Client: class extends filesystem.Client {
-    async read(ref) {
-      const rows = await super.read(ref);
-      for (const row of rows) {
-        for (const [name, value] of Object.entries(row)) if (iso.test(value)) row[name] = new Date(value);
-      }
-      return rows;
-    }
-  } };
-`;
+type Storage = "postgres" | "filesystem";
 
 beforeAll(async () => {
   process.env["TZ"] = "Asia/Jerusalem";
@@ -114,7 +99,7 @@ afterAll(async () => {
   rmSync(root, { recursive: true, force: true });
 });
 
-describe.each<Storage>(["postgres", "filesystem", "bson"])("types stored in %s", (storage) => {
+describe.each<Storage>(["postgres", "filesystem"])("types stored in %s", (storage) => {
   it("reach the source output and the destination copy", async () => {
     const source = `${SCHEMA}.source_${storage}`;
     const copy = `${SCHEMA}.copy_${storage}`;
@@ -151,6 +136,7 @@ describe.each<Storage>(["postgres", "filesystem", "bson"])("types stored in %s",
         await ctx.emit(await shop("select * from orders where id = 1"));
         throw new Error("lost connection");
       }
+      if (Object.keys(ctx.checkpointState).sort().join() !== "id,page") throw new Error("internal checkpoint fields leaked");
       ctx.checkpoint({ id: 2, page: null });
       await ctx.emit([{ id: 2, total: "10.50" }]);`;
     const failed = await attempt(storage, ref, walk, { append: true });
@@ -162,33 +148,23 @@ describe.each<Storage>(["postgres", "filesystem", "bson"])("types stored in %s",
     expect((await stored(storage, ref))[0]).toEqual(ORDERS[0]);
   });
 
-  it("join a page stored while dates were still Date, without a second copy", async () => {
-    const ref = `${SCHEMA}.upgraded_${storage}`;
+  it("keep distinct microseconds and skip only the replayed row", async () => {
+    const ref = `${SCHEMA}.microseconds_${storage}`;
     const before = `
-      const [row] = await shop("select * from orders where id = 1");
-      const date = (text) => new Date(text.slice(0, 23).replace(" ", "T") + "Z");
       ctx.checkpoint({ id: 1, page: "p2" });
-      await ctx.emit([{
-        ...row,
-        placed_at: date(row.placed_at),
-        local_at: new Date(2026, 2, 29, 2, 30),
-        day: new Date(2026, 11, 1),
-      }]);
+      await ctx.emit(await shop("select id, placed_at from orders where id = 1"));
       throw new Error("lost connection");`;
     const after = `
       if (ctx.checkpointState.page) {
         throw Object.assign(new Error("gone"), { [Symbol.for("puppi.expired_page_token")]: true });
       }
       ctx.checkpoint({ id: 2, page: null });
-      await ctx.emit(await shop("select * from orders order by id"));`;
+      await ctx.emit(await shop("select id, placed_at + n * interval '1 microsecond' as placed_at from orders cross join generate_series(0, 1) n where id = 1"));`;
     const { checkpoint } = await attempt(storage, ref, before, { append: true });
-    const result = await run(storage, ref, after, { append: true, checkpoint });
-
-    expect(result.observed_schema).toEqual(TYPES);
-    expect(await stored(storage, ref)).toEqual([
-      // The old page had already lost the microseconds.
-      { ...ORDERS[0], placed_at: "2026-12-31 23:59:59.123+00", local_at: "2026-03-29 02:30:00" },
-      ORDERS[1],
+    await run(storage, ref, after, { append: true, checkpoint });
+    expect((await stored(storage, ref)).map((row) => String(row["placed_at"])).sort()).toEqual([
+      "2026-12-31 23:59:59.123456+00",
+      "2026-12-31 23:59:59.123457+00",
     ]);
   });
 
@@ -344,7 +320,7 @@ async function attempt(
 }> {
   const shop = { type: "postgres", config, secrets, mode: "live" as const };
   const input: ExecutorInput = {
-    bundle_ref: bundle(ref, body, options.append === true, storage, options.schema),
+    bundle_ref: bundle(ref, body, options.append === true, options.schema),
     sdk_version: "0.2.0",
     asset_key: "shop/orders",
     partition: "",
@@ -377,13 +353,7 @@ async function attempt(
 }
 
 /** A null `body` is a destination that copies `shop/source`. */
-function bundle(
-  ref: string,
-  body: string | null,
-  append: boolean,
-  storage: Storage,
-  schema?: Column[],
-): string {
+function bundle(ref: string, body: string | null, append: boolean, schema?: Column[]): string {
   const path = join(root, `${ref}-${Math.random()}.mjs`);
   const producer =
     body === null
@@ -397,7 +367,7 @@ function bundle(
 
   writeFileSync(
     path,
-    bundleCarryingStorage(`${storage === "bson" ? BSON : ""}export default {
+    bundleCarryingStorage(`export default {
       adapters: {},
       assets: { "shop/orders": {
         key: "shop/orders", group: "default", visibility: "project", producer: "ts",

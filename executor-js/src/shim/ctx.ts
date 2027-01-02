@@ -1,4 +1,4 @@
-import { columnsOf, textColumns } from "@puppi/adapter-storage";
+import { columnsOf } from "@puppi/adapter-storage";
 import type {
   StorageAdapter,
   TableStorage,
@@ -105,7 +105,7 @@ export class Shim implements Ctx {
       attempt.asset_key,
       emitEvent,
       this.spans,
-      textColumns(asset.columns ?? []),
+      asset.columns,
     );
     this.clients = new Directed(attempt.asset_key, attempt.connections, (event) => {
       this.emitEvent(event);

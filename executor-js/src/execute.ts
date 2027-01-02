@@ -1,5 +1,4 @@
 import {
-  type Column,
   isTransient,
   type ObjectStorage,
   type Row,
@@ -15,7 +14,6 @@ import { AdapterPool } from "./pool.js";
 import { produce } from "./produce.js";
 import type { ErrorEvent, ExecutorEvent, ExecutorInput, ResultEvent } from "./protocol.js";
 import { CheckShim, Shim, storageBinding } from "./shim/ctx.js";
-import { datesToText } from "./shim/iso-dates.js";
 import type { StagedPage } from "./shim/pages.js";
 import { assertCursor } from "./shim/positions.js";
 import { Spool } from "./shim/spool.js";
@@ -89,21 +87,22 @@ export async function execute(
     ack.sent = true;
     return settle(result);
   };
-  const shim = new Shim(
-    input,
-    adapter,
-    storage.binding.mode,
-    emitEvent,
-    pool,
-    {
-      mode: stringField(declaration.config["mode"]),
-      cursor: stringField(declaration.config["cursor"]),
-      columns: declaration.schema?.columns ?? [],
-    },
-    spool,
-  );
-
+  let shim: Shim | undefined;
   try {
+    shim = new Shim(
+      input,
+      adapter,
+      storage.binding.mode,
+      emitEvent,
+      pool,
+      {
+        mode: stringField(declaration.config["mode"]),
+        cursor: stringField(declaration.config["cursor"]),
+        columns: declaration.schema?.columns ?? [],
+      },
+      spool,
+    );
+
     const append = declaration.config["mode"] === "append";
     const ref = input.output_storage_ref;
 
@@ -170,7 +169,7 @@ export async function execute(
         // or reassembling over the same ref, is how a retry lost rows.
         const result =
           pages.length > 0 || finished.tail.length > 0
-            ? await table.write(ref, pageBatches(table, pages, finished.tail, columns), { columns })
+            ? await table.write(ref, pageBatches(table, pages, finished.tail), { columns })
             : await table.write(ref, spool.onDisk ? spool.batches() : spool.inMemory(), {
                 columns,
               });
@@ -207,7 +206,7 @@ export async function execute(
 
     return result;
   } catch (error) {
-    if (error instanceof AttemptCancelled) throw error;
+    if (!shim || error instanceof AttemptCancelled) throw error;
 
     if (isUnchanged(error) || shim.unchangedSignaled) {
       return finishUnchanged(input, shim, adapter, emit, settleOnce);
@@ -356,23 +355,13 @@ function pageBatches(
   adapter: TableStorage,
   pages: readonly StagedPage[],
   tail: readonly Row[],
-  columns: readonly Column[],
 ): AsyncIterable<Row[]> {
   return {
-    [Symbol.asyncIterator](): AsyncGenerator<Row[]> {
-      return readPages(adapter, pages, tail, columns);
+    async *[Symbol.asyncIterator](): AsyncGenerator<Row[]> {
+      for (const page of pages) yield await adapter.read(page.ref);
+      if (tail.length > 0) yield [...tail];
     },
   };
-}
-
-async function* readPages(
-  adapter: TableStorage,
-  pages: readonly StagedPage[],
-  tail: readonly Row[],
-  columns: readonly Column[],
-): AsyncGenerator<Row[]> {
-  for (const page of pages) yield datesToText(await adapter.read(page.ref), columns);
-  if (tail.length > 0) yield [...tail];
 }
 
 /**

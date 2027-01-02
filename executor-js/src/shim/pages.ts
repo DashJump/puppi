@@ -1,9 +1,8 @@
 import { createHash } from "node:crypto";
 
 import {
-  columnsOf,
+  DestinationColumns,
   isPageKey,
-  mergeColumns,
   pageKeyFor,
   pageStorageRef,
   scaledRow,
@@ -14,11 +13,11 @@ import type { Column, Row, TableStorage } from "@puppi/sdk";
 import { TerminalError } from "../errors.js";
 import type { ExecutorEvent } from "../protocol.js";
 import type { TelemetryShim } from "../telemetry.js";
-import { datesToIso, datesToText } from "./iso-dates.js";
 import { assertCheckpoint } from "./positions.js";
 
 /** Page list carried in the engine checkpoint. The producer does not see it. */
 export const PAGE_LIST = "__puppi_pages";
+const PAGE_COLUMNS = "__puppi_columns";
 
 /** One staged append page: the resume slot and the ref its rows were written to. */
 export interface StagedPage {
@@ -50,14 +49,7 @@ export class Pages {
    * the watermark cursor is not in this set and is kept.
    */
   private boundary: Set<string> | null = null;
-  private batchColumns: readonly Column[] = [];
-  private readonly overrides: Map<string, Column>;
-  /**
-   * Pages an earlier attempt stored, until this one reads or replaces them.
-   * The checkpoint holds only each page's key and ref, so the column types
-   * have to come from the stored page.
-   */
-  private readonly unread: Set<string>;
+  private readonly destination: DestinationColumns;
 
   constructor(
     checkpoint: Record<string, unknown> | null,
@@ -70,32 +62,25 @@ export class Pages {
     private readonly spans: TelemetryShim,
     declared: readonly Column[] = [],
   ) {
-    this.overrides = new Map(declared.map((column) => [column.name, column]));
+    this.destination = new DestinationColumns(declared);
     this.pages = readPageList(checkpoint);
     this.currentCheckpoint = stripPages(checkpoint);
-    this.unread = new Set(this.pages.map((page) => page.ref));
+    if (this.pages.length) {
+      const columns = checkpoint?.[PAGE_COLUMNS];
+      if (!Array.isArray(columns) || !columns.every(isColumn)) {
+        throw new TerminalError("Invalid page columns. Restart the append run.");
+      }
+      this.destination.add(columns);
+    }
   }
 
   get columns(): readonly Column[] {
-    if (!this.overrides.size) return this.batchColumns;
-
-    const remaining = new Map(this.overrides);
-    for (const { name } of this.batchColumns) remaining.delete(name);
-    return [...this.batchColumns, ...remaining.values()];
+    return this.destination.columns;
   }
 
   /** Merges a batch's column types. Throws when one contradicts an earlier batch. */
   declare(columns: readonly Column[] | undefined): void {
-    if (!columns) return;
-
-    const destination = columns.map((source) => {
-      const override = this.overrides.get(source.name);
-      if (!override) return source;
-      // A bare `decimal` keeps the source's precision and scale.
-      if (override.type === source.type && override.precision === undefined) return source;
-      return override;
-    });
-    this.batchColumns = mergeColumns(this.batchColumns, destination);
+    if (columns) this.destination.add(columns);
   }
 
   get state(): Record<string, unknown> | null {
@@ -175,8 +160,6 @@ export class Pages {
     await this.settle();
 
     if (!this.staging) return [];
-
-    for (const ref of this.unread) await this.readPage(ref);
 
     return this.pageRows.splice(0, this.pageRows.length);
   }
@@ -283,7 +266,7 @@ export class Pages {
     if (!seen || seen.size === 0) return rows;
 
     const columns = this.columns;
-    return rows.filter((row) => !staged(row, seen, columns));
+    return rows.filter((row) => !seen.has(rowHash(row, columns)));
   }
 
   /** True when the pending checkpoint names the last staged page. */
@@ -298,23 +281,13 @@ export class Pages {
 
   private async noteBoundary(): Promise<void> {
     const seen = new Set<string>();
+    const columns = this.columns;
 
     for (const page of this.pages) {
-      const rows = await this.readPage(page.ref);
-      const columns = this.columns;
-      for (const row of rows) seen.add(rowHash(scaledRow(row, columns)));
+      for (const row of await this.adapter.read(page.ref)) seen.add(rowHash(row, columns));
     }
 
     this.boundary = seen;
-  }
-
-  private async readPage(ref: string): Promise<Row[]> {
-    const rows = await this.adapter.read(ref);
-
-    this.unread.delete(ref);
-    this.declare(columnsOf(rows));
-
-    return rows;
   }
 
   private hold(state: Record<string, unknown>): void {
@@ -323,25 +296,27 @@ export class Pages {
 
   private storedCheckpoint(
     state: Record<string, unknown>,
-    pages: readonly StagedPage[] = this.pages,
+    pages = this.pages,
   ): Record<string, unknown> {
     const visible = stripPages(state) ?? {};
-    return this.staging ? { ...visible, [PAGE_LIST]: pages } : visible;
+    const position = this.staging
+      ? { ...visible, [PAGE_COLUMNS]: this.destination.batchColumns }
+      : visible;
+    // The engine exempts only the page index from the checkpoint size limit.
+    assertCheckpoint(position);
+    return this.staging ? { ...position, [PAGE_LIST]: pages } : position;
   }
 
-  private async publish(state: Record<string, unknown>): Promise<void> {
+  private async publish(
+    state: Record<string, unknown>,
+    stored = this.storedCheckpoint(state),
+  ): Promise<void> {
     // `emit` is typed `void` so callers may return a number. A worker still
     // returns the broker ack, and `Promise.resolve` waits for that promise.
     // The span is recorded before that wait so a caller that does not await
     // `checkpoint` still sees it beside the event. A fenced ack rejects, and
     // the seal fails before any later storage write.
-    // Append `processPages` publishes from `stage` and never calls
-    // `ctx.checkpoint`, so the position caps are enforced here too.
-    // The page index is this executor's record of stored pages. It is not
-    // part of the position those caps measure.
     const visible = stripPages(state) ?? {};
-    const stored = this.storedCheckpoint(state);
-    assertCheckpoint(visible);
     const ack = this.emitEvent({ event: "checkpoint", state: stored });
     this.spans.event("checkpoint", { keys: Object.keys(visible).length });
     await Promise.resolve(ack);
@@ -391,15 +366,12 @@ export class Pages {
     // append only rows it did not already have.
     const writing =
       this.pageTokenDropped && existing ? await this.mergeSlot(existing.ref, rows) : rows;
-    // `publish` checks again, after this write. Reject the producer
-    // checkpoint first so an oversized cursor never becomes a page object.
-    assertCheckpoint(stripPages(state) ?? {});
+    const checkpoint = this.storedCheckpoint(state, nextPages);
     await this.adapter.write(ref, writing, { columns: this.columns });
-    this.unread.delete(ref);
     this.pages = nextPages;
 
     try {
-      await this.publish(state);
+      await this.publish(state, checkpoint);
     } catch (error) {
       this.pages = previous;
       throw error;
@@ -410,28 +382,26 @@ export class Pages {
 
   /** Stored rows stay. `incoming` contributes only rows the slot did not have. */
   private async mergeSlot(ref: string, incoming: readonly Row[]): Promise<Row[]> {
-    const prior = await this.readPage(ref);
+    const prior = await this.adapter.read(ref);
     const columns = this.columns;
-    const seen = new Set(prior.map((row) => rowHash(scaledRow(row, columns))));
-    const extra = incoming.filter((row) => !staged(row, seen, columns));
+    const seen = new Set(prior.map((row) => rowHash(row, columns)));
+    const extra = incoming.filter((row) => !seen.has(rowHash(row, columns)));
 
-    return [...datesToText(prior, columns), ...extra];
+    return [...prior, ...extra];
   }
 }
 
-/** A page stored before columns had types holds ISO dates, so a row can match in either form. */
-function staged(row: Row, seen: ReadonlySet<string>, columns: readonly Column[]): boolean {
-  const scaled = scaledRow(row, columns);
-
-  return seen.has(rowHash(scaled)) || seen.has(rowHash(datesToIso(scaled, columns)));
-}
-
 function stripPages(state: Record<string, unknown> | null): Record<string, unknown> | null {
-  if (state === null || !(PAGE_LIST in state)) return state;
+  if (state === null || (!(PAGE_LIST in state) && !(PAGE_COLUMNS in state))) return state;
 
   const copy = { ...state };
   delete copy[PAGE_LIST];
+  delete copy[PAGE_COLUMNS];
   return copy;
+}
+
+function isColumn(value: unknown): value is Column {
+  return isRecord(value) && typeof value["name"] === "string" && typeof value["type"] === "string";
 }
 
 function readPageList(state: Record<string, unknown> | null): StagedPage[] {
@@ -461,12 +431,9 @@ function upsertPage(pages: readonly StagedPage[], key: string, ref: string): Sta
   return next;
 }
 
-function rowHash(row: Row): string {
-  return createHash("sha256").update(rowKey(row)).digest("hex");
-}
-
-function rowKey(row: Row): string {
-  return JSON.stringify(sortValue(row));
+function rowHash(row: Row, columns: readonly Column[]): string {
+  const key = JSON.stringify(sortValue(scaledRow(row, columns)));
+  return createHash("sha256").update(key).digest("hex");
 }
 
 function sortValue(value: unknown): unknown {
