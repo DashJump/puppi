@@ -95,17 +95,33 @@ function utcText(value: string): string {
   return `${shown}${text}${match[7] ?? ""}+00${utcYear > 0 ? "" : " BC"}`;
 }
 
+/**
+ * The size in a `numeric` column's type modifier. Plain `numeric`, `sum(x)` and
+ * `x * 2` have none. Postgres also allows a negative scale and one past the
+ * precision, which no other database has, so those count as no size.
+ */
+function decimalSize(modifier: number): Pick<Column, "precision" | "scale"> {
+  if (modifier < 4) return {};
+
+  const precision = ((modifier - 4) >> 16) & 0xffff;
+  const scale = (((modifier - 4) & 0x7ff) ^ 1024) - 1024;
+
+  return scale < 0 || scale > precision ? {} : { precision, scale };
+}
+
 /** `rows` is undefined for a statement list, which pg answers with an array of results. */
 function typedRows(result: QueryResult<Row>): Rows {
   if (!result.rows) return result.rows;
 
   // pg keeps the last of two columns with one name, so the last type wins too.
-  const types = new Map(
-    result.fields.map(({ name, dataTypeID }) => [name, COLUMN_TYPES.get(dataTypeID)]),
-  );
-  const columns = [...types].flatMap(([name, type]) =>
-    type === undefined ? [] : [{ name, type }],
-  );
+  const fields = new Map(result.fields.map((field) => [field.name, field]));
+  const columns = [...fields.values()].flatMap(({ name, dataTypeID, dataTypeModifier }) => {
+    const type = COLUMN_TYPES.get(dataTypeID);
+
+    if (type === undefined) return [];
+
+    return [{ name, type, ...(type === "decimal" ? decimalSize(dataTypeModifier) : {}) }];
+  });
 
   return withColumns(result.rows, columns);
 }
@@ -153,8 +169,13 @@ function quote(identifier: string): string {
   return `"${identifier.replace(/"/g, '""')}"`;
 }
 
-function sqlType(declared: string): string {
-  switch (baseType(declared)) {
+/** The largest precision `numeric(p,s)` takes. Plain `numeric` holds more digits. */
+const MAX_PRECISION = 1000;
+
+function sqlType(column: Column): string {
+  const type = baseType(column.type);
+
+  switch (type) {
     case "integer":
       return "bigint";
     case "float":
@@ -164,15 +185,29 @@ function sqlType(declared: string): string {
     case "json":
       return "jsonb";
     case "decimal":
-      return "numeric";
+      return hasSize(column) ? `numeric(${column.precision},${column.scale ?? 0})` : "numeric";
     case "timestamptz":
     case "timestamp":
     case "date":
     case "uuid":
-      return baseType(declared);
+      return type;
     default:
       return "text";
   }
+}
+
+function hasSize({ precision }: Column): boolean {
+  return precision !== undefined && precision <= MAX_PRECISION;
+}
+
+/**
+ * `numeric(p,s)` holds `NaN` but not infinity. Plain `numeric` holds both. A
+ * timestamp is rounded to microseconds without an error.
+ */
+function holds(column: Column, value: string): boolean {
+  if (baseType(column.type) === "decimal") return !hasSize(column) || !value.endsWith("Infinity");
+
+  return !/\.\d{7}/.test(value);
 }
 
 function toParam(column: Column, value: unknown): unknown {
@@ -351,7 +386,7 @@ export class PostgresAdapter implements Destination {
     rows: Row[] | AsyncIterable<Row[]>,
     options: WriteOptions = {},
   ): Promise<WriteResult> {
-    const digest = new RowDigest(options.columns);
+    const digest = new RowDigest(options.columns, holds);
 
     if (isAsyncBatches(rows)) return this.writeStream(storageRef, rows, digest);
 
@@ -438,7 +473,7 @@ export class PostgresAdapter implements Destination {
     const observed = digest.schema();
     const columns =
       observed.length > 0
-        ? observed.map((column) => `${quote(column.name)} ${sqlType(column.type)}`).join(", ")
+        ? observed.map((column) => `${quote(column.name)} ${sqlType(column)}`).join(", ")
         : "_empty boolean";
     const client = await this.pool.connect();
     // A reset while this client is checked out emits `error` here, and also

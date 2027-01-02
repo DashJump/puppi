@@ -6,6 +6,7 @@ import {
   mergeColumns,
   pageKeyFor,
   pageStorageRef,
+  scaledRow,
 } from "@puppi/adapter-storage";
 import { isExpiredPageToken } from "@puppi/sdk";
 import type { Column, Row, TableStorage } from "@puppi/sdk";
@@ -49,7 +50,7 @@ export class Pages {
    * the watermark cursor is not in this set and is kept.
    */
   private boundary: Set<string> | null = null;
-  private types: readonly Column[] = [];
+  private batched: readonly Column[] = [];
   /**
    * Pages an earlier attempt stored, until this one reads or replaces them.
    * The checkpoint holds only each page's key and ref, so the column types
@@ -66,6 +67,8 @@ export class Pages {
     private readonly assetKey: string,
     private readonly emitEvent: (event: ExecutorEvent) => void,
     private readonly spans: TelemetryShim,
+    /** Types the asset declares. They replace what a batch says about the same column. */
+    private readonly declared: readonly Column[] = [],
   ) {
     this.pages = readPageList(checkpoint);
     this.currentCheckpoint = stripPages(checkpoint);
@@ -73,12 +76,25 @@ export class Pages {
   }
 
   get columns(): readonly Column[] {
-    return this.types;
+    const known = new Set(this.batched.map(({ name }) => name));
+
+    return [...this.batched, ...this.declared.filter(({ name }) => !known.has(name))];
   }
 
   /** Merges a batch's column types. Throws when one contradicts an earlier batch. */
   declare(columns: readonly Column[] | undefined): void {
-    if (columns) this.types = mergeColumns(this.types, columns);
+    if (!columns) return;
+
+    this.batched = mergeColumns(
+      this.batched,
+      columns.map((column) => {
+        const own = this.declared.find(({ name }) => name === column.name);
+        // A bare `decimal` says nothing about size, so the source's size stands.
+        const agrees = own?.precision === undefined && own?.type === column.type;
+
+        return own === undefined || agrees ? column : own;
+      }),
+    );
   }
 
   get state(): Record<string, unknown> | null {
@@ -265,7 +281,7 @@ export class Pages {
 
     if (!seen || seen.size === 0) return rows;
 
-    return rows.filter((row) => !staged(row, seen, this.types));
+    return rows.filter((row) => !staged(row, seen, this.columns));
   }
 
   /** True when the pending checkpoint names the last staged page. */
@@ -282,7 +298,8 @@ export class Pages {
     const seen = new Set<string>();
 
     for (const page of this.pages) {
-      for (const row of await this.readPage(page.ref)) seen.add(rowHash(row));
+      for (const row of await this.readPage(page.ref))
+        seen.add(rowHash(scaledRow(row, this.columns)));
     }
 
     this.boundary = seen;
@@ -374,7 +391,7 @@ export class Pages {
     // `publish` checks again, after this write. Reject the producer
     // checkpoint first so an oversized cursor never becomes a page object.
     assertCheckpoint(stripPages(state) ?? {});
-    await this.adapter.write(ref, writing, { columns: this.types });
+    await this.adapter.write(ref, writing, { columns: this.columns });
     this.unread.delete(ref);
     this.pages = nextPages;
 
@@ -391,16 +408,18 @@ export class Pages {
   /** Stored rows stay. `incoming` contributes only rows the slot did not have. */
   private async mergeSlot(ref: string, incoming: readonly Row[]): Promise<Row[]> {
     const prior = await this.readPage(ref);
-    const seen = new Set(prior.map((row) => rowHash(row)));
-    const extra = incoming.filter((row) => !staged(row, seen, this.types));
+    const seen = new Set(prior.map((row) => rowHash(scaledRow(row, this.columns))));
+    const extra = incoming.filter((row) => !staged(row, seen, this.columns));
 
-    return [...datesToText(prior, this.types), ...extra];
+    return [...datesToText(prior, this.columns), ...extra];
   }
 }
 
 /** A page stored before columns had types holds ISO dates, so a row can match in either form. */
 function staged(row: Row, seen: ReadonlySet<string>, columns: readonly Column[]): boolean {
-  return seen.has(rowHash(row)) || seen.has(rowHash(datesToIso(row, columns)));
+  const scaled = scaledRow(row, columns);
+
+  return seen.has(rowHash(scaled)) || seen.has(rowHash(datesToIso(scaled, columns)));
 }
 
 function stripPages(state: Record<string, unknown> | null): Record<string, unknown> | null {

@@ -8,9 +8,11 @@ import {
   PAGE_MARK,
   parseStorageRef,
   RowDigest,
+  typeName,
   withColumns,
 } from "@puppi/adapter-storage";
 import {
+  type Column,
   type Destination,
   read,
   type Row,
@@ -27,8 +29,10 @@ function quote(name: string): string {
   return `"${name.replaceAll('"', '""')}"`;
 }
 
-function columnType(type: string): string {
-  switch (baseType(type)) {
+function columnType(column: Column): string {
+  const type = baseType(column.type);
+
+  switch (type) {
     case "integer":
       return "INTEGER";
     case "float":
@@ -45,7 +49,8 @@ function columnType(type: string): string {
     case "timestamp":
     case "date":
     case "uuid":
-      return `${baseType(type).toUpperCase()} TEXT`;
+      // SQLite takes a size only at the end of a type: `DECIMAL TEXT(12,2)`.
+      return typeName(column).toUpperCase().replace(/^\w+/, "$& TEXT");
     default:
       return "TEXT";
   }
@@ -142,7 +147,9 @@ export class Client implements Destination {
   }
 
   private replace(target: string, digest: RowDigest, rows: Iterable<Row>): void {
-    const columns = digest.schema().map(({ name, type }) => ({ name, type: columnType(type) }));
+    const columns = digest
+      .schema()
+      .map((column) => ({ name: column.name, type: columnType(column) }));
     const fields =
       columns.map(({ name, type }) => `${quote(name)} ${type}`).join(", ") || "_empty PUPPI_EMPTY";
     this.db.exec("BEGIN IMMEDIATE");
@@ -189,7 +196,7 @@ export class Client implements Destination {
       return withColumns(
         rows,
         columns.flatMap(({ name, type }) =>
-          type?.endsWith(" TEXT") ? [{ name, type: type.slice(0, -5).toLowerCase() }] : [],
+          type && / TEXT\b/.test(type) ? [{ name, type: type.replace(" TEXT", "") }] : [],
         ),
       );
     } finally {

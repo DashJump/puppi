@@ -9,3 +9,5 @@
 Upgrade the worker to this release's `@puppi/executor-js` before you redeploy. An older executor ignores the types and stores dates as `text`.
 
 An `append` source keeps the types of the tables it already wrote. Backfill it to retype them.
+
+A `numeric(12,2)` column keeps its size in the output table and passes it to other databases.

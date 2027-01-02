@@ -64,7 +64,7 @@ class FakeStorage {
           ? null
           : this.lies.xorDigest
             ? xor(rows)
-            : contentHash(rows),
+            : contentHash(rows, columns),
       },
     };
   }

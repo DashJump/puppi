@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { Client as Filesystem } from "@puppi/adapter-filesystem";
 import { Client as Postgres } from "@puppi/adapter-postgres";
 import { deriveSchema } from "@puppi/adapter-storage";
-import type { Row, Rows } from "@puppi/sdk";
+import type { Column, Row, Rows } from "@puppi/sdk";
 import { afterAll, beforeAll, describe, expect, it } from "vite-plus/test";
 
 import { execute } from "../src/execute.js";
@@ -241,8 +241,79 @@ describe("rows that change their types", () => {
   });
 });
 
+describe("a declared schema", () => {
+  const price = { name: "total", type: "decimal", precision: 12, scale: 2 };
+
+  it("sets the type of the columns it names, over the source's, and no others", async () => {
+    const ref = `${SCHEMA}.declared`;
+    const result = await run(
+      "postgres",
+      ref,
+      `await ctx.emit(await shop("select id, 10.5::numeric as total, total as raw, day::text as day, 1::numeric(6,3) as own from orders where id = 1"));`,
+      {
+        schema: [
+          price,
+          { name: "day", type: "Date | null" },
+          { name: "own", type: "decimal" },
+          { name: "id", type: "string" },
+        ],
+      },
+    );
+
+    expect(await ddl(ref)).toEqual([
+      "id bigint",
+      "total numeric(12,2)",
+      "raw numeric",
+      "day date",
+      "own numeric(6,3)",
+    ]);
+    expect((await db.read(ref))[0]).toMatchObject({ total: "10.50", day: "2026-12-01" });
+    // The engine refuses a column with any other field.
+    expect(result.observed_schema[1]).toEqual({ name: "total", type: "decimal" });
+  });
+
+  it("fails on a value that does not fit or has no exact text, naming only the column", async () => {
+    const options = { schema: [price] };
+    const ref = `${SCHEMA}.misfit`;
+    const long = await attempt("postgres", ref, `await ctx.emit([{ total: "10.505" }]);`, options);
+    const number = await attempt("postgres", ref, `await ctx.emit([{ total: 77.25 }]);`, options);
+
+    expect(long.error?.message).toMatch(
+      /^column total is decimal\(12,2\), but a row has a value that column cannot hold(?!.*505)/,
+    );
+    expect(number.error?.message).toMatch(
+      /^column total is decimal, but a row has a number(?!.*77)/,
+    );
+  });
+
+  it("does not add a second copy of a stored row whose decimal gained a zero", async () => {
+    const ref = `${SCHEMA}.declared_resume`;
+    const options = { append: true, schema: [price] };
+    const before = `
+      ctx.checkpoint({ id: 1, page: "p2" });
+      await ctx.emit([{ id: 1, total: "10.5" }]);
+      throw new Error("lost connection");`;
+    const after = `
+      if (ctx.checkpointState.page) {
+        throw Object.assign(new Error("gone"), { [Symbol.for("puppi.expired_page_token")]: true });
+      }
+      ctx.checkpoint({ id: 2, page: null });
+      await ctx.emit([{ id: 1, total: "10.5" }, { id: 2, total: "3" }]);`;
+    const { checkpoint } = await attempt("postgres", ref, before, options);
+
+    await run("postgres", ref, after, { ...options, checkpoint });
+
+    expect(await stored("postgres", ref)).toEqual([
+      { id: 1, total: "10.50" },
+      { id: 2, total: "3.00" },
+    ]);
+  });
+});
+
 interface Options {
   append?: boolean;
+  /** `schema.columns` of the asset. */
+  schema?: Column[];
   checkpoint?: Record<string, unknown> | null;
   /** The upstream ref, for a destination. */
   inputs?: string;
@@ -273,7 +344,7 @@ async function attempt(
 }> {
   const shop = { type: "postgres", config, secrets, mode: "live" as const };
   const input: ExecutorInput = {
-    bundle_ref: bundle(ref, body, options.append === true, storage),
+    bundle_ref: bundle(ref, body, options.append === true, storage, options.schema),
     sdk_version: "0.2.0",
     asset_key: "shop/orders",
     partition: "",
@@ -306,7 +377,13 @@ async function attempt(
 }
 
 /** A null `body` is a destination that copies `shop/source`. */
-function bundle(ref: string, body: string | null, append: boolean, storage: Storage): string {
+function bundle(
+  ref: string,
+  body: string | null,
+  append: boolean,
+  storage: Storage,
+  schema?: Column[],
+): string {
   const path = join(root, `${ref}-${Math.random()}.mjs`);
   const producer =
     body === null
@@ -324,7 +401,8 @@ function bundle(ref: string, body: string | null, append: boolean, storage: Stor
       adapters: {},
       assets: { "shop/orders": {
         key: "shop/orders", group: "default", visibility: "project", producer: "ts",
-        deps: [], connections: [], partitioning: {}, checks: {}, ${producer}
+        deps: [], connections: [], partitioning: {}, checks: {},
+        ${schema ? `schema: ${JSON.stringify({ columns: schema })},` : ""} ${producer}
       } },
     };`),
   );

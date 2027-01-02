@@ -98,6 +98,7 @@ export async function execute(
     {
       mode: stringField(declaration.config["mode"]),
       cursor: stringField(declaration.config["cursor"]),
+      columns: declaration.schema?.columns ?? [],
     },
     spool,
   );
@@ -191,7 +192,8 @@ export async function execute(
     const result: ResultEvent = {
       event: "result",
       storage_ref: written.storage_ref,
-      observed_schema: written.observed_schema,
+      // The protocol refuses any other field, such as a decimal's size.
+      observed_schema: written.observed_schema.map(({ name, type }) => ({ name, type })),
       stats: written.stats,
       cursor_to: cursorTo,
       check_results,

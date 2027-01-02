@@ -127,6 +127,63 @@ describe("declared column types", () => {
     expect(mergeColumns(columns, [{ name: "at", type: "timestamptz|null" }])).toEqual(columns);
   });
 
+  it("refuse a day the calendar lacks, without showing it", () => {
+    const day = [{ name: "c", type: "date" }];
+
+    for (const c of ["2024-02-29", "2000-02-29", "0001-02-29 BC"]) {
+      expect(deriveSchema([{ c }], day)).toEqual(day);
+    }
+
+    for (const c of ["2026-02-29", "1900-02-29", "2026-13-01", "2026-00-10", "0000-01-01"]) {
+      expect(() => deriveSchema([{ c }], day)).toThrow(/^column c is date, but(?!.*\d)/);
+    }
+  });
+
+  it("hold a decimal to its size, by digits and not by length", () => {
+    const price = [{ name: "c", type: "decimal", precision: 4, scale: 2 }];
+
+    for (const value of ["99.99", "-99.9", "0.01", "007.5000", "NaN"]) {
+      expect(deriveSchema([{ c: value }], price)).toEqual(price);
+    }
+
+    for (const value of ["100.00", "-100", "0.001"]) {
+      expect(() => deriveSchema([{ c: value }], price)).toThrow(
+        /^column c is decimal\(4,2\), but a row has a value that column cannot hold\./,
+      );
+    }
+
+    expect(() => mergeColumns([], [{ ...price[0]!, scale: 5 }])).toThrow("column c has");
+    expect(() => mergeColumns([], [{ ...price[0]!, precision: 0, scale: 0 }])).toThrow(
+      "column c has",
+    );
+  });
+
+  it("refuse a scale without a precision", () => {
+    expect(() => mergeColumns([], [{ name: "c", type: "decimal", scale: 2 }])).toThrow(
+      "column c has a scale and no precision",
+    );
+  });
+
+  it("drop a size two batches disagree on", () => {
+    const small = { name: "c", type: "decimal", precision: 4, scale: 2 };
+    const bare = { name: "c", type: "decimal" };
+
+    expect(mergeColumns([small], [small])).toEqual([small]);
+    expect(mergeColumns([small], [{ ...small, precision: 9 }])).toEqual([bare]);
+    expect(mergeColumns([small], [bare])).toEqual([bare]);
+    expect(mergeColumns([bare], [small])).toEqual([bare]);
+  });
+
+  it("give a sized decimal one digest, with or without its trailing zeros", () => {
+    const price = [{ name: "c", type: "decimal", precision: 9, scale: 2 }];
+    const hash = (c: string) => contentHash([{ c }], price);
+
+    expect(hash("10.5")).toBe(hash("10.50"));
+    expect(hash("-0")).toBe(hash("0.00"));
+    expect(hash("10.5")).not.toBe(hash("10.05"));
+    expect(contentHash([{ c: "10.5" }])).not.toBe(contentHash([{ c: "10.50" }]));
+  });
+
   it("ride on a result without showing up in it", () => {
     const rows = withColumns([{ total: "1" }], [...columns, { name: "n", type: "integer" }]);
 

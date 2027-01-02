@@ -11,6 +11,10 @@ export type { Row };
 export interface Column {
   name: string;
   type: string;
+  /** Total digits of a `decimal`. Without it, the size is unknown. */
+  precision?: number;
+  /** Digits after the decimal point. Zero when only `precision` is given. */
+  scale?: number;
 }
 
 export interface WriteOptions {

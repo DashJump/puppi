@@ -34,9 +34,13 @@ export {
   columnsOf,
   contentHash,
   deriveSchema,
+  fitsNative,
   mergeColumns,
+  nativeRows,
   RowDigest,
+  scaledRow,
   textColumns,
+  typeName,
   withColumns,
 } from "./contract.js";
 export { isPageKey, PAGE_MARK, pageKeyFor } from "./pages.js";

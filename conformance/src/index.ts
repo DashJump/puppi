@@ -54,6 +54,7 @@ const ROWS: Row[] = [
 const TYPED: Row[] = [
   {
     id: "a",
+    price: "9999999999.99",
     total: "1234567890.12345",
     at: "2026-12-31 23:59:59.123456+00",
     local: "2026-03-29 02:30:00.000001",
@@ -61,27 +62,30 @@ const TYPED: Row[] = [
     ref: "a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11",
     never: null,
   },
-  { id: "b", total: null, at: null, local: null, day: null, ref: null, never: null },
+  { id: "b", price: null, total: null, at: null, local: null, day: null, ref: null, never: null },
   {
     id: "c",
+    price: "-0.50",
     total: "10.50",
-    at: "infinity",
-    local: "0044-03-15 12:00:00 BC",
-    day: "-infinity",
+    at: "0001-01-01 00:00:00+00",
+    local: "9999-12-31 23:59:59.9",
+    day: "0001-01-01",
     ref: "00000000-0000-0000-0000-000000000000",
     never: null,
   },
   {
     id: "d",
+    price: "0.00",
     total: "NaN",
-    at: "12026-01-01 00:00:00+00",
-    local: "infinity",
-    day: "0001-01-01",
+    at: "1969-12-31 23:59:59.5+00",
+    local: "2024-02-29 00:00:00",
+    day: "9999-12-31",
     ref: null,
     never: null,
   },
   {
     id: "e",
+    price: "10.00",
     total: `${"9".repeat(80)}.${"0".repeat(39)}1`,
     at: null,
     local: null,
@@ -90,13 +94,28 @@ const TYPED: Row[] = [
     never: null,
   },
 ];
+const PRICE: Column = { name: "price", type: "decimal", precision: 12, scale: 2 };
 const TYPED_COLUMNS: Column[] = [
+  PRICE,
   { name: "total", type: "decimal" },
   { name: "at", type: "timestamptz" },
   { name: "local", type: "timestamp" },
   { name: "day", type: "date" },
   { name: "ref", type: "uuid" },
   { name: "never", type: "timestamptz" },
+];
+
+/** Values some databases' own column types turn into null or round, without an error. */
+const AWKWARD: [Column, string][] = [
+  [PRICE, "NaN"],
+  [PRICE, "1.005"],
+  [PRICE, "10000000000.00"],
+  [{ name: "at", type: "timestamptz" }, "infinity"],
+  [{ name: "at", type: "timestamptz" }, "12026-01-01 00:00:00+00"],
+  [{ name: "local", type: "timestamp" }, "0044-03-15 12:00:00 BC"],
+  [{ name: "local", type: "timestamp" }, "2026-01-01 00:00:00.123456789"],
+  [{ name: "day", type: "date" }, "-infinity"],
+  [{ name: "day", type: "date" }, "2026-02-30"],
 ];
 
 export async function runStorageConformance(
@@ -110,6 +129,7 @@ export async function runStorageConformance(
   );
   checks.push(await context.check("read returns what was written, type for type", roundTrip));
   checks.push(await context.check("decimals, dates and uuids read back as the same text", typed));
+  checks.push(await context.check("a value a column cannot hold is refused, not changed", awkward));
   checks.push(await context.check("an empty row set is still a materialization", emptyRowSet));
   checks.push(
     await context.whenDigest("the digest is order-insensitive and duplicate-sensitive", digest),
@@ -240,6 +260,39 @@ async function typed(context: Context): Promise<void> {
   });
 
   equal(copy.observed_schema, written.observed_schema, "a copy has another schema");
+
+  const short = await context.adapter.write(context.ref("short"), [{ price: "10.5" }], {
+    columns: [PRICE],
+  });
+  const reread = await context.adapter.read(short.storage_ref);
+  const again = await context.adapter.write(context.ref("short_copy"), reread, {
+    columns: [PRICE],
+  });
+
+  equal(again.stats.content_hash, short.stats.content_hash, "a read changed a decimal's digest");
+}
+
+async function awkward(context: Context): Promise<void> {
+  for (const [column, value] of AWKWARD) {
+    const ref = context.ref("awkward");
+    const label = `${column.type} ${value}`;
+
+    try {
+      await context.adapter.write(ref, [{ [column.name]: value }], { columns: [column] });
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+
+      equal(
+        message.includes(`column ${column.name} `),
+        true,
+        `${label}: the error names no column`,
+      );
+      equal(message.includes(value), false, `${label}: the error shows the value`);
+      continue;
+    }
+
+    equal(await context.adapter.read(ref), [{ [column.name]: value }], `${label} was changed`);
+  }
 }
 
 async function emptyRowSet(context: Context): Promise<void> {

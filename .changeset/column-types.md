@@ -14,3 +14,11 @@ A column keeps its source type when rows are emitted. Rows a connector returns c
 An attempt now fails and names the column when two batches give it different types, or when a value does not match its type.
 
 A storage adapter's `write` takes an optional third argument, `{ columns }`. `puppi build` types the new names as `string`.
+
+A column declared with one of these types in an asset's `schema` is now stored as that type. Before, `schema` only checked the result. A `decimal` takes an optional `precision` and `scale`:
+
+```ts
+schema: { columns: [{ name: "total", type: "decimal", precision: 12, scale: 2 }] }
+```
+
+Values are not converted. One that does not match or does not fit fails the attempt with an error that names the column. Columns the `schema` leaves out keep the source's type, and zod schemas still only check.

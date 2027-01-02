@@ -13,10 +13,10 @@ function sha256(input: string): string {
   return createHash("sha256").update(input).digest("hex");
 }
 
-function hashRow(row: Row): string {
+function hashRow(row: Row, columns: ReadonlyMap<string, Column>): string {
   const entries = Object.keys(row)
     .sort()
-    .map((key) => [key, row[key]]);
+    .map((key) => [key, atScale(columns.get(key), row[key])]);
 
   return sha256(JSON.stringify(entries));
 }
@@ -53,20 +53,51 @@ const TYPES = [...Object.keys(GUESSED_FORMS), ...Object.keys(TEXT_FORMS)];
 function matches(type: string, value: unknown): boolean {
   const form = TEXT_FORMS[type];
 
-  return form ? typeof value === "string" && form.test(value) : GUESSED_FORMS[type]!(value);
+  return form
+    ? typeof value === "string" && form.test(value) && isRealDate(value)
+    : GUESSED_FORMS[type]!(value);
+}
+
+const DATE_PARTS = /^(\d{4,})-(\d{2})-(\d{2})(?: (\d{2}):(\d{2}):(\d{2}).*?)?( BC)?$/;
+
+/** False for February 30. A database refuses it with an error that quotes the value. */
+function isRealDate(value: string): boolean {
+  const match = DATE_PARTS.exec(value);
+
+  if (!match) return true;
+
+  const [year, month, day, hour, minute, second] = match
+    .slice(1, 7)
+    .map((part) => Number(part ?? 0));
+  // 1 BC is year 0. The calendar repeats every 400 years.
+  const cycle = ((match[7] ? 1 - year! : year!) % 400) + 2000;
+  const days = new Date(Date.UTC(cycle, month, 0)).getUTCDate();
+
+  return (
+    year! > 0 &&
+    month! >= 1 &&
+    month! <= 12 &&
+    day! >= 1 &&
+    day! <= days &&
+    hour! < 24 &&
+    minute! < 60 &&
+    second! < 60
+  );
 }
 
 /**
  * Adds `next` to `known`. Throws a `TerminalError` naming the column when
  * its type is unknown or differs from the known one. Nullability comes from
- * the rows, so the result has no `|null`.
+ * the rows, so the result has no `|null`. A decimal keeps its size only when
+ * every batch gives the same one.
  */
 export function mergeColumns(known: readonly Column[], next: readonly Column[]): Column[] {
   const merged = new Map(known.map((column) => [column.name, column]));
 
-  for (const { name, type } of next) {
+  for (const column of next) {
+    const { name, type } = column;
     const base = baseType(type);
-    const prior = merged.get(name)?.type;
+    const prior = merged.get(name);
 
     if (!TYPES.includes(base)) {
       throw new TerminalError(
@@ -74,21 +105,162 @@ export function mergeColumns(known: readonly Column[], next: readonly Column[]):
       );
     }
 
-    if (prior !== undefined && prior !== base) {
-      throw new TerminalError(`column ${name} is ${prior} in one batch and ${base} in another`);
+    if (prior !== undefined && prior.type !== base) {
+      throw new TerminalError(
+        `column ${name} is ${prior.type} in one batch and ${base} in another`,
+      );
     }
 
-    merged.set(name, { name, type: base });
+    const size = sizeOf(column);
+    // Batches of two sizes have no one size that is known to hold both.
+    const agreed = prior === undefined || typeName(prior) === typeName({ type: base, ...size });
+
+    merged.set(name, { name, type: base, ...(agreed ? size : {}) });
   }
 
   return [...merged.values()];
 }
 
-/** The columns whose values are text. A storage without such a type has to record it itself. */
+type Size = Pick<Column, "precision" | "scale">;
+
+function sizeOf({ name, type, precision, scale = 0 }: Column): Size {
+  if (baseType(type) !== "decimal") return {};
+
+  if (precision === undefined) {
+    if (scale === 0) return {};
+
+    throw new TerminalError(`column ${name} has a scale and no precision`);
+  }
+
+  if (!Number.isInteger(precision) || !Number.isInteger(scale) || scale < 0 || precision < 1) {
+    throw new TerminalError(`column ${name} has an invalid decimal size ${precision},${scale}`);
+  }
+
+  if (scale > precision) {
+    throw new TerminalError(`column ${name} has more decimal places than digits`);
+  }
+
+  return { precision, scale };
+}
+
+/**
+ * A column's type as one string, such as `decimal(12,2)`. A storage that
+ * records types as text writes this, and `textColumns` reads it.
+ */
+export function typeName({ type, precision, scale = 0 }: Omit<Column, "name">): string {
+  return precision === undefined ? baseType(type) : `${baseType(type)}(${precision},${scale})`;
+}
+
+/**
+ * The columns whose values are text. A storage without such a type has to
+ * record it itself. A type may be a `typeName`.
+ */
 export function textColumns(columns: readonly Column[]): Column[] {
-  return columns
-    .map(({ name, type }) => ({ name, type: baseType(type) }))
-    .filter(({ type }) => Object.hasOwn(TEXT_FORMS, type));
+  return columns.flatMap((column) => {
+    const sized = /^decimal\((\d+),(\d+)\)$/.exec(baseType(column.type));
+    const { name } = column;
+
+    if (sized) {
+      return [{ name, type: "decimal", precision: Number(sized[1]), scale: Number(sized[2]) }];
+    }
+
+    const type = baseType(column.type);
+
+    return Object.hasOwn(TEXT_FORMS, type) ? [{ name, type, ...sizeOf(column) }] : [];
+  });
+}
+
+/**
+ * A decimal with its column's number of decimal places, so `10.5` and the
+ * `10.50` a native column returns are one value. A value with more places
+ * than the column keeps them.
+ */
+function atScale(column: Column | undefined, value: unknown): unknown {
+  if (column?.precision === undefined || typeof value !== "string") return value;
+
+  const match = /^(-?)0*(\d+)(?:\.(\d+))?$/.exec(value);
+
+  if (!match) return value;
+
+  const places = (match[3] ?? "").replace(/0+$/, "").padEnd(column.scale ?? 0, "0");
+  const digits = places === "" ? match[2]! : `${match[2]}.${places}`;
+
+  return /[1-9]/.test(digits) ? `${match[1]}${digits}` : digits;
+}
+
+/** The row with each sized decimal at its column's scale. */
+export function scaledRow(row: Row, columns: readonly Column[]): Row {
+  const copy = { ...row };
+
+  for (const column of columns) {
+    if (column.name in copy) copy[column.name] = atScale(column, copy[column.name]);
+  }
+
+  return copy;
+}
+
+function withinSize({ precision, scale = 0 }: Column, value: string): boolean {
+  const match = /^-?0*(\d*?)(?:\.(\d*?)0*)?$/.exec(value);
+
+  if (precision === undefined || !match) return true;
+
+  return match[1]!.length <= precision - scale && (match[2] ?? "").length <= scale;
+}
+
+const COMMON_DATE = /^\d{4}-\d{2}-\d{2}(?: \d{2}:\d{2}:\d{2}(?:\.(\d+))?(?:\+00)?)?$/;
+
+/**
+ * Whether a warehouse's own decimal or date column holds `value`. They have
+ * no `NaN`, infinity, BC date or year past 9999, and keep `fraction` digits of
+ * a second. Several store null or a rounded value instead of an error.
+ */
+export function fitsNative({ type }: Column, value: string, fraction: number): boolean {
+  if (baseType(type) === "decimal") return !/[NI]/.test(value);
+  if (baseType(type) === "uuid") return true;
+
+  const match = COMMON_DATE.exec(value);
+
+  return match !== null && (match[1] ?? "").length <= fraction;
+}
+
+const RETURNED_DATE =
+  /^(\d{4}-\d{2}-\d{2})(?:[ T](\d{2}:\d{2}:\d{2})(?:\.(\d+))?(?:Z|\+00(?::?00)?)?)?$/;
+
+/**
+ * A value read from a native column, in the one form its type has here.
+ * Databases pad a fraction, drop a decimal's zeros, or leave out the zone.
+ * Text that is already in that form comes back unchanged.
+ */
+function fromNative(column: Column, value: unknown): unknown {
+  const type = baseType(column.type);
+
+  if (type === "decimal") {
+    return atScale(column, typeof value === "number" ? String(value) : value);
+  }
+
+  const match = typeof value === "string" ? RETURNED_DATE.exec(value) : null;
+
+  if (!match) return value;
+  if (type === "date") return match[1];
+  if (type !== "timestamp" && type !== "timestamptz") return value;
+
+  const fraction = (match[3] ?? "").replace(/0+$/, "");
+  const text = `${match[1]} ${match[2] ?? "00:00:00"}${fraction === "" ? "" : `.${fraction}`}`;
+
+  return type === "timestamptz" ? `${text}+00` : text;
+}
+
+/** Rows read from native columns, each value in its type's form, with the types attached. */
+export function nativeRows(rows: Row[], columns: readonly Column[]): Rows {
+  const typed = textColumns(columns);
+
+  for (const row of rows) {
+    for (const column of typed) {
+      if (column.name in row) row[column.name] = fromNative(column, row[column.name]);
+    }
+  }
+
+  return withColumns(rows, typed);
 }
 
 /**
@@ -99,7 +271,8 @@ export function textColumns(columns: readonly Column[]): Column[] {
 export function withColumns<T extends Row>(rows: T[], columns: readonly Column[]): Rows<T> {
   const kept = textColumns(columns);
 
-  if (kept.length > 0) Object.defineProperty(rows, "columns", { value: kept });
+  // A storage that recorded the types replaces the ones its driver reported.
+  if (kept.length > 0) Object.defineProperty(rows, "columns", { value: kept, configurable: true });
 
   return rows;
 }
@@ -118,23 +291,28 @@ export function columnsOf(rows: readonly Row[]): readonly Column[] | undefined {
  * Schema and digest built a batch at a time. `contentHash` and `deriveSchema`
  * are this over the whole array, so a paged commit reports the same values
  * without holding every row. `columns` are types known before the write; they
- * win over the guess, and a value that does not match one throws.
+ * win over the guess, and a value that does not match one throws. So does a
+ * value `holds` refuses, which is how an adapter reports one its own column
+ * type would change.
  */
 export class RowDigest {
   private readonly hashes: string[] = [];
   private readonly columns = new Map<string, { types: Set<string>; nullable: boolean }>();
-  private readonly declared: Map<string, string>;
+  private readonly declared: Map<string, Column>;
   count = 0;
 
-  constructor(columns: readonly Column[] = []) {
-    this.declared = new Map(mergeColumns([], columns).map(({ name, type }) => [name, type]));
+  constructor(
+    columns: readonly Column[] = [],
+    private readonly holds: (column: Column, value: string) => boolean = () => true,
+  ) {
+    this.declared = new Map(mergeColumns([], columns).map((column) => [column.name, column]));
   }
 
   add(rows: readonly Row[]): void {
     const known = new Set(this.columns.keys());
 
     for (const row of rows) {
-      this.hashes.push(hashRow(row));
+      this.hashes.push(hashRow(row, this.declared));
 
       for (const name of Object.keys(row)) {
         if (!this.columns.has(name)) this.columns.set(name, { types: new Set(), nullable: false });
@@ -159,24 +337,41 @@ export class RowDigest {
     this.count += rows.length;
   }
 
+  /** A decimal column also has its size, which an adapter needs for its own type. */
   schema(): Column[] {
-    return [...this.columns].map(([name, { types, nullable }]) => ({
-      name,
-      type: columnType(types.size === 0 ? this.declaredTypes(name) : types, nullable),
-    }));
+    return [...this.columns].map(([name, { types, nullable }]) => {
+      const { precision, scale } = this.declared.get(name) ?? {};
+
+      return {
+        name,
+        type: columnType(types.size === 0 ? this.declaredTypes(name) : types, nullable),
+        ...(precision === undefined ? {} : { precision, scale: scale ?? 0 }),
+      };
+    });
   }
 
   private declaredTypes(name: string): Set<string> {
-    const type = this.declared.get(name);
+    const type = this.declared.get(name)?.type;
 
     return new Set(type === undefined ? [] : [type]);
   }
 
   private typeOf(name: string, value: unknown): string {
-    const type = this.declared.get(name);
+    const column = this.declared.get(name);
 
-    if (type === undefined) return jsType(value);
-    if (matches(type, value)) return type;
+    if (column === undefined) return jsType(value);
+
+    const { type } = column;
+
+    if (matches(type, value)) {
+      if (typeof value !== "string" || !Object.hasOwn(TEXT_FORMS, type)) return type;
+      if (withinSize(column, value) && this.holds(column, value)) return type;
+
+      throw new TerminalError(
+        `column ${name} is ${typeName(column)}, but a row has a value that column cannot hold. ` +
+          `Fix the value, ${type === "decimal" ? "declare a larger size, " : ""}or cast the column to text in the query.`,
+      );
+    }
 
     // The value itself stays out of the message: it is the user's data.
     throw new TerminalError(
@@ -192,8 +387,8 @@ export class RowDigest {
 }
 
 /** Order-insensitive and duplicate-sensitive: sorted per-row hashes, hashed again. */
-export function contentHash(rows: Row[]): string {
-  const digest = new RowDigest();
+export function contentHash(rows: Row[], columns: readonly Column[] = []): string {
+  const digest = new RowDigest(columns);
   digest.add(rows);
   return digest.hash();
 }
@@ -230,5 +425,10 @@ export function deriveSchema(rows: Row[], columns: readonly Column[] = []): Colu
 
 /** The observed type without its `|null` suffix: what decides a physical type. */
 export function baseType(declared: string): string {
-  return declared.replace("|null", "");
+  const parts = declared
+    .toLowerCase()
+    .split("|")
+    .map((part) => part.trim());
+
+  return parts.filter((part) => part !== "null").join("|") || "null";
 }

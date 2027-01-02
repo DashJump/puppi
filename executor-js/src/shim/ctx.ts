@@ -1,4 +1,4 @@
-import { columnsOf } from "@puppi/adapter-storage";
+import { columnsOf, textColumns } from "@puppi/adapter-storage";
 import type {
   StorageAdapter,
   TableStorage,
@@ -45,6 +45,8 @@ export interface ShimAsset {
   mode?: string;
   /** `config.cursor`. Recorded on a `processPages` checkpoint so `cursor_to` can be read back. */
   cursor?: string;
+  /** `schema.columns`. Those whose values are text decide the stored type. */
+  columns?: readonly Column[];
 }
 
 /**
@@ -103,6 +105,7 @@ export class Shim implements Ctx {
       attempt.asset_key,
       emitEvent,
       this.spans,
+      textColumns(asset.columns ?? []),
     );
     this.clients = new Directed(attempt.asset_key, attempt.connections, (event) => {
       this.emitEvent(event);

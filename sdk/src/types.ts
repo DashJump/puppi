@@ -41,6 +41,10 @@ export type Schedule = { cron: string; timezone?: string } | { every: string; ti
 export interface ColumnSchema {
   name: string;
   type: string;
+  /** Total digits of a `decimal`. Without it, the size is unknown. */
+  precision?: number;
+  /** Digits after the decimal point. Zero when only `precision` is given. */
+  scale?: number;
 }
 
 export interface AssetSchema {
@@ -341,7 +345,12 @@ export interface CommonDeclaration<S extends SchemaInput> {
    * checked here; the time zone is checked when the manifest is ingested.
    */
   schedule?: Schedule;
-  /** The declared contract: `{ columns }`, or a Standard Schema. See `SchemaInput`. */
+  /**
+   * The declared contract: `{ columns }`, or a Standard Schema. See `SchemaInput`.
+   * A column declared `decimal`, `timestamptz`, `timestamp`, `date` or `uuid`
+   * is stored as that type, whatever type the source gave it. The values are
+   * not converted: one that is not valid for the type fails the run.
+   */
   schema?: S;
   partitioning?: Partitioning;
   checks?: AssetChecks<InferRow<S>>;

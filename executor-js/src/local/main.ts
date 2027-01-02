@@ -39,6 +39,7 @@ async function runLocal(input: LocalInput): Promise<LocalResultEvent> {
   // impossible.
   const shim = new Shim(input, adapter, "live", emit, pool, {
     mode: typeof declaration.config["mode"] === "string" ? declaration.config["mode"] : undefined,
+    columns: declaration.schema?.columns ?? [],
   });
 
   try {
@@ -67,7 +68,7 @@ async function runLocal(input: LocalInput): Promise<LocalResultEvent> {
     }
 
     const rows = shim.collect();
-    const observed = deriveSchema(rows, shim.columns);
+    const observed = deriveSchema(rows, shim.columns).map(({ name, type }) => ({ name, type }));
     const declared = declaration.schema?.columns ?? null;
     const checked = await check(declaration, rows, adapter);
 
@@ -80,7 +81,7 @@ async function runLocal(input: LocalInput): Promise<LocalResultEvent> {
       observed_schema: observed,
       declared_schema: declared,
       contract: evaluateContract(declared, observed),
-      content_hash: contentHash(rows),
+      content_hash: contentHash(rows, shim.columns),
       ...checked,
     };
   } finally {

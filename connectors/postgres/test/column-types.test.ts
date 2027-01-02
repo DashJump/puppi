@@ -75,6 +75,24 @@ describe("the columns of a result", () => {
     ]);
   });
 
+  it("carry the size a numeric column declares, and none for the rest", async () => {
+    const rows = await open("UTC").query(
+      `select a, b, a * 2 as doubled, a::numeric(12,4) as cast_to, whole, rounded, tiny
+       from (select 1::numeric(10,2) a, 1::numeric b, 1::numeric(5) whole,
+                    12345::numeric(5,-2) rounded, 0.001::numeric(3,5) tiny) t`,
+    );
+
+    expect(rows.columns).toEqual([
+      { name: "a", type: "decimal", precision: 10, scale: 2 },
+      { name: "b", type: "decimal" },
+      { name: "doubled", type: "decimal" },
+      { name: "cast_to", type: "decimal", precision: 12, scale: 4 },
+      { name: "whole", type: "decimal", precision: 5, scale: 0 },
+      { name: "rounded", type: "decimal" },
+      { name: "tiny", type: "decimal" },
+    ]);
+  });
+
   it("follow the last of two columns that share a name, as the rows do", async () => {
     const rows = await open("UTC").query("select 1.5::numeric as x, 2::int4 as x");
 
