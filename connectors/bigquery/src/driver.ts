@@ -162,8 +162,13 @@ export function typedRows(rows: Row[]): Rows {
   );
 }
 
-function isBig(value: unknown): value is { toFixed(): string } {
-  return typeof value === "object" && value !== null && "toFixed" in value;
+function isBigQueryDecimal(value: unknown): value is { toFixed(): string } {
+  return (
+    typeof value === "object" &&
+    value !== null &&
+    "toFixed" in value &&
+    typeof value.toFixed === "function"
+  );
 }
 
 function exactText(value: unknown): { type: string; text: string } | undefined {
@@ -171,7 +176,7 @@ function exactText(value: unknown): { type: string; text: string } | undefined {
   if (value instanceof BigQueryDatetime) return { type: "timestamp", text: value.value };
   if (value instanceof BigQueryTimestamp) return { type: "timestamptz", text: value.value };
   // A `Big`, whose class the client does not export. `String(big)` is `1e-7` for a small value.
-  if (isBig(value)) return { type: "decimal", text: value.toFixed() };
+  if (isBigQueryDecimal(value)) return { type: "decimal", text: value.toFixed() };
 
   return undefined;
 }
