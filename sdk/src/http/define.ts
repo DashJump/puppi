@@ -36,9 +36,9 @@ export type ConnectorAuth =
  * The secret names `auth` reads, in the order `secretFields` must list them.
  * `none`, `client`, and `oauth` are `[]`: `client` and `oauth` do not name a
  * secret, and the connector lists `secretFields` itself. Bearer, API key
- * header, and API key query are `[auth.secret]`. Basic with no `secret` is `[auth.username]`
- * when the username is a secret, and `[]` when it is config. Basic with a
- * `secret` is `[auth.secret]` when `username` is config, and
+ * header, and API key query are `[auth.secret]`. Basic with no `secret` is
+ * `[auth.username]` when the username is a secret, and `[]` when it is config.
+ * Basic with a `secret` is `[auth.secret]` when `username` is config, and
  * `[auth.username, auth.secret]` when the username is a secret.
  */
 export function secretFieldsFor(

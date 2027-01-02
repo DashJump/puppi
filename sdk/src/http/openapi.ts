@@ -273,7 +273,7 @@ export interface OpenApiOverrides {
    * same name. A function runs after the version check.
    */
   headers?: Record<string, string> | ((version: string) => Record<string, string>);
-  /** Required by `scheme: "oauth"`, and read by no other scheme. */
+  /** `scheme: "oauth"` requires this, and no other scheme reads it. */
   token?: TokenRequest;
   reshape?: OpenApiConnector["reshape"];
   extract?: OpenApiConnector["extract"];

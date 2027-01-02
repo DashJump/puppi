@@ -1,10 +1,10 @@
-/** The assertion is used once, at once. Google accepts at most one hour. */
+/** The client sends an assertion right after signing it. Google accepts at most one hour. */
 const LIFETIME_S = 300;
 
 /**
  * Signs an RS256 JWT for the RFC 7523 `assertion` form field, valid for five
  * minutes. `privateKey` is a PKCS#8 PEM, which starts `BEGIN PRIVATE KEY`.
- * The thrown error does not carry the key.
+ * A key it cannot read throws an error that does not quote the key.
  */
 export async function signedJwt(
   privateKey: string,

@@ -96,17 +96,15 @@ export interface GetOptions {
   headers?: Record<string, string>;
 }
 
-/**
- * An OAuth token endpoint and the form that gets an access token from it.
- * `form` runs once per exchange, so a signed assertion is always fresh.
- */
+/** A `TokenRequest` says how to get an access token from an OAuth token endpoint. */
 export interface TokenRequest {
   readonly url: string;
+  /** The client calls this for each exchange, so a signed assertion is always fresh. */
   readonly form: () => Record<string, string> | Promise<Record<string, string>>;
 }
 
 export interface RequestOptions extends GetOptions {
-  /** Sent as the bearer, and masked in the error this call throws: the engine never saw it, so it cannot. */
+  /** The call sends this as the bearer and masks it in API errors, because the engine never receives it to mask. */
   accessToken?: string | undefined;
   queryAuth?: Extract<HttpAuth, { scheme: "api_key_query" }>;
   method?: "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
@@ -165,16 +163,16 @@ export async function requestJson<T>(
   };
 }
 
-/** The token endpoint refused the credential, which `check` reports and a 404 or a 5xx does not prove. */
+/** This class separates a refused credential from an API error, because `check` gives a 403 a different reason for each. */
 class TokenRefused extends HttpStatusError {}
 
-/** RFC 6749 refuses with 400, or 401 for a bad client. Google also uses 403. */
+/** RFC 6749 refuses a credential with 400 or 401. A 403 counts too, because it is a refusal and not an outage. */
 const TOKEN_REFUSALS = new Set([400, 401, 403]);
 
 /**
- * Exchanges `request` for an access token. The error carries the status and
- * the OAuth `error` code only: a token endpoint can quote the credential in
- * its body. A redirect is refused, because a 307 would repost the form.
+ * Exchanges `request` for an access token. The error quotes only the OAuth
+ * `error` code from the response body, because a token endpoint can repeat the
+ * credential there. A redirect throws, because a 307 would repost the form.
  */
 async function requestToken(
   fetchImpl: typeof fetch,
@@ -213,7 +211,7 @@ async function requestToken(
     );
   }
 
-  // `fetch` quotes a header value it rejects, so a token it cannot send stops here.
+  // `fetch` quotes a header value it rejects, so a token it cannot send must not reach it.
   if (typeof answer?.access_token !== "string" || !/^[\x21-\x7e]+$/.test(answer.access_token)) {
     throw new Error(`${api} token endpoint returned no usable access_token`);
   }
@@ -969,9 +967,9 @@ export class JsonClient {
   }
 
   /**
-   * One JSON call, with no rate-limit wait. `read` and `pages` add their own.
+   * Makes one JSON call, with no rate-limit wait. `read` and `pages` add their own.
    * With a `TokenRequest`, a 401 discards the token and repeats the call once
-   * with a new one. That is safe for a POST: a 401 was refused, not applied.
+   * with a new one. That is safe for a POST, because the API refused the first call.
    */
   protected async dispatch<T>(
     pathOrUrl: string,
@@ -1002,14 +1000,14 @@ export class JsonClient {
       return await call(accessToken);
     } catch (error) {
       if (!(error instanceof HttpStatusError) || error.status !== 401) throw error;
-      // A concurrent call may have replaced it already.
+      // A concurrent call may have replaced the token already.
       if (this.minted === used) this.minted = undefined;
 
       return call(await this.mint(this.token));
     }
   }
 
-  /** The cached access token, or one exchange shared by every concurrent caller. A failure is not cached. */
+  /** Concurrent callers share one exchange. A failed exchange is not cached, so the next call tries again. */
   private mint(token: TokenRequest): Promise<string> {
     this.minted ??= requestToken(this.fetchImpl, this.api, this.userAgent, token).catch(
       (error: unknown) => {
@@ -1064,7 +1062,7 @@ export class JsonClient {
   /**
    * One authenticated GET. 2xx is success. 401 is authentication, 403 is
    * authorization, and the message names the secret field, not its value.
-   * A refused token exchange is authentication.
+   * A refused token exchange is authentication too.
    * Any other status throws, so the executor can classify it.
    */
   protected checkGet(

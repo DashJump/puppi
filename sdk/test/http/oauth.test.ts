@@ -16,13 +16,12 @@ const TOKEN_URL = "https://login.example.test/token";
 const SECRET = "client-secret-91c2";
 
 interface Options {
-  /** API calls each token is good for. */
+  /** Each token answers this many API calls, and then gets a 401. */
   uses?: number;
   token?: (nth: number, form: URLSearchParams) => Response | undefined;
   refusal?: (bearer: string) => Response;
 }
 
-/** A vendor that issues `token-1`, `token-2`, and refuses each one after `uses` calls. */
 function vendor(options: Options = {}) {
   const calls: string[] = [];
   const inits: RequestInit[] = [];

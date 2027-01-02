@@ -235,7 +235,6 @@ interface OauthLies {
   throwsOnRefusal?: boolean;
 }
 
-/** Exchanges `client_secret` for the bearer it sends. */
 function oauthConnector(lies: OauthLies = {}): SourceConnector {
   const definition = {
     ...connector().default,

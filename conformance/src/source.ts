@@ -55,7 +55,7 @@ export interface SourceConformanceOptions {
   root: URL;
   /** Binding config the client is built with; point `base_url` at a fake host. */
   config: Record<string, unknown>;
-  /** Secrets with a format the stand-in value does not have, such as a JSON key file. */
+  /** These values replace the stand-in secret in fields the client parses, such as a JSON key file. */
   secrets?: Record<string, string>;
 }
 
@@ -65,7 +65,7 @@ const SECRET = "conformance-secret-7f3a";
 /** Stand-in username for basic auth. Distinct from `SECRET`, so a swapped pair fails. */
 const BASIC_USER = "conformance-user@example.test";
 
-/** `secretFieldsFor` cannot name these secrets, so the definition's own list is the source. */
+/** `auth` does not name the secrets of these schemes, so the suite reads `secretFields` instead. */
 function listsOwnSecrets(scheme: string): boolean {
   return scheme === "client" || scheme === "oauth";
 }
@@ -250,7 +250,7 @@ class Server {
   readonly fetch = (async (input: string | URL | Request, init?: RequestInit) => {
     const url = input instanceof Request ? input.url : String(input);
 
-    // Not an API call: the exchange an oauth client makes before one.
+    // Only a token exchange sends a form, so this request is not an API call to record.
     if (init?.body instanceof URLSearchParams) {
       this.tokenUrls.push(url);
 
