@@ -7,12 +7,12 @@ import { Buffer } from "node:buffer";
 import {
   commitStorageRef,
   isPageKey,
+  nativeRows,
   pageIndexRef,
   pageStorageRef,
   parseStorageRef,
   RowDigest,
   textColumns,
-  withColumns,
 } from "@puppi/adapter-storage";
 import {
   type Column,
@@ -31,6 +31,7 @@ import {
   createMapping,
   createTable,
   dropTable,
+  holds,
   MAPPING_NAME,
   readQuery,
   renameTable,
@@ -83,7 +84,7 @@ class KustoAdapter implements Destination {
   ): Promise<WriteResult> {
     parseStorageRef(storageRef);
 
-    const digest = new RowDigest(options.columns);
+    const digest = new RowDigest(options.columns, holds);
 
     if (isAsyncBatches(rows)) return this.writeStream(storageRef, rows, digest);
 
@@ -92,10 +93,13 @@ class KustoAdapter implements Destination {
     return this.replace(storageRef, digest, rows);
   }
 
-  /** Runs KQL in the configured database. Management commands start with `.`. */
+  /**
+   * Runs KQL in the configured database. Management commands start with `.`.
+   * A `datetime` or `decimal` is its exact text, and the array's `columns` name the type.
+   */
   @read
   @write
-  async query(kql: string, params: unknown[] = []): Promise<Row[]> {
+  async query(kql: string, params: unknown[] = []): Promise<Rows> {
     if (params.length > 0) throw new Error("kusto query takes no positional parameters");
 
     return this.attempt(() => this.driver.query(this.database, kql));
@@ -120,7 +124,7 @@ class KustoAdapter implements Destination {
       }
     }
 
-    return withColumns(rows, columns);
+    return nativeRows(rows, columns);
   }
 
   /**

@@ -117,6 +117,61 @@ describe("the kusto client", () => {
     ]);
   });
 
+  it("keeps every digit of a datetime, and returns a decimal as text", () => {
+    const frame = {
+      TableName: "PrimaryResult",
+      Columns: [
+        { ColumnName: "at", ColumnType: "datetime" },
+        { ColumnName: "total", ColumnType: "decimal" },
+      ],
+      Rows: [
+        ["2026-12-31T23:59:59.1234567Z", "10.5"],
+        [null, null],
+      ],
+    };
+    const read = rowsFromResponse({
+      primaryResults: [new KustoResultTable(frame)],
+    } as KustoResponseDataSet);
+
+    expect(read).toEqual([
+      { at: "2026-12-31 23:59:59.1234567+00", total: "10.5" },
+      { at: null, total: null },
+    ]);
+    expect(read.columns).toEqual([
+      { name: "at", type: "timestamptz" },
+      { name: "total", type: "decimal" },
+    ]);
+  });
+
+  it("stores dates and sized decimals in native columns", async () => {
+    const { client, memory } = adapter();
+    const columns = [
+      { name: "price", type: "decimal", precision: 12, scale: 2 },
+      { name: "total", type: "decimal" },
+      { name: "at", type: "timestamptz" },
+      { name: "local", type: "timestamp" },
+      { name: "day", type: "date" },
+    ];
+    const row = {
+      price: "10.50",
+      total: "1.230",
+      at: "2026-06-01 09:00:00.5+00",
+      local: "2026-06-01 09:00:00",
+      day: "2026-06-01",
+    };
+
+    await client.write("app.native", [row], { columns });
+
+    expect(memory.calls.find(({ text }) => text.startsWith(".create table"))?.text).toContain(
+      "(['price']:decimal, ['total']:string, ['at']:datetime, ['local']:datetime, ['day']:datetime)",
+    );
+
+    const read = await client.read("app.native");
+
+    expect(read).toEqual([row]);
+    expect(read.columns).toEqual(columns);
+  });
+
   it("round-trips a materialization and replaces it on the next write", async () => {
     const { client, memory } = adapter();
 

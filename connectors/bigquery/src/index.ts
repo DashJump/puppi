@@ -6,7 +6,9 @@
 import {
   baseType,
   commitStorageRef,
+  fitsNative,
   isPageKey,
+  nativeRows,
   PAGE_MARK,
   pageIndexRef,
   pageStorageRef,
@@ -14,7 +16,7 @@ import {
   RowDigest,
   type StorageRef,
   textColumns,
-  withColumns,
+  typeName,
 } from "@puppi/adapter-storage";
 import {
   type Column,
@@ -83,7 +85,7 @@ export class Client implements Destination {
     rows: Row[] | AsyncIterable<Row[]>,
     options: WriteOptions = {},
   ): Promise<WriteResult> {
-    const digest = new RowDigest(options.columns);
+    const digest = new RowDigest(options.columns, holds);
 
     if (isAsyncBatches(rows)) return this.writeStream(storageRef, rows, digest);
 
@@ -99,16 +101,19 @@ export class Client implements Destination {
     const rows = await this.settle(() => this.driver.read(this.dataset, table));
     const fields = await this.settle(() => this.driver.fields(this.dataset, table));
 
-    return withColumns(
+    return nativeRows(
       rows,
       fields.map(({ name, description = "" }) => ({ name, type: description })),
     );
   }
 
-  /** Runs standard SQL in the configured location. Positional parameters are `?`. */
+  /**
+   * Runs standard SQL in the configured location. Positional parameters are `?`.
+   * A numeric, date or timestamp is its exact text, and the array's `columns` name the type.
+   */
   @read
   @write
-  async query(sql: string, params: unknown[] = []): Promise<Row[]> {
+  async query(sql: string, params: unknown[] = []): Promise<Rows> {
     return this.settle(() => this.driver.query(sql, params, this.location));
   }
 
@@ -227,23 +232,44 @@ export class Client implements Destination {
   }
 }
 
-/**
- * No BigQuery type holds every value of a `textColumns` column exactly. It is
- * a STRING, and the description keeps the type for `read`.
- */
+/** The description keeps the type for `read`. */
 function fieldOf(column: Column): Field {
   const [text] = textColumns([column]);
+  const type = bqType(column);
 
   return {
     name: column.name,
-    type: bqType(column.type),
+    type,
     mode: "NULLABLE",
-    ...(text ? { description: text.type } : {}),
+    ...(type.endsWith("NUMERIC")
+      ? { precision: String(column.precision), scale: String(column.scale ?? 0) }
+      : {}),
+    ...(text ? { description: typeName(text) } : {}),
   };
 }
 
-function bqType(declared: string): string {
-  switch (baseType(declared)) {
+/** A decimal too large for BIGNUMERIC, or of unknown size, stays text. */
+function decimalType({ precision, scale = 0 }: Column): string {
+  if (precision === undefined) return "STRING";
+  if (scale <= 9 && precision - scale <= 29) return "NUMERIC";
+
+  return scale <= 38 && precision - scale <= 38 ? "BIGNUMERIC" : "STRING";
+}
+
+function holds(column: Column, value: string): boolean {
+  return bqType(column) === "STRING" || fitsNative(column, value, 6);
+}
+
+function bqType(column: Column): string {
+  switch (baseType(column.type)) {
+    case "decimal":
+      return decimalType(column);
+    case "timestamptz":
+      return "TIMESTAMP";
+    case "timestamp":
+      return "DATETIME";
+    case "date":
+      return "DATE";
     case "integer":
       return "INT64";
     case "float":
@@ -271,6 +297,7 @@ function line(columns: readonly Column[], row: Row): string {
 
 function cell(column: Column, value: unknown): unknown {
   if (baseType(column.type) === "json" && value instanceof Date) return value.toISOString();
+  if (baseType(column.type) === "timestamptz") return String(value).replace("+00", "+00:00");
 
   return value;
 }

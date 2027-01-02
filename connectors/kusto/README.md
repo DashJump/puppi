@@ -57,9 +57,20 @@ const rows = await client.query(
 
 ## Column types
 
-A `uuid` column is a `guid`. A `decimal`, `timestamptz`, `timestamp` or `date` column is a `string` and holds the exact text. The types are JSON in the table's docstring, and `read` returns them in `columns`. `query` returns the text without the types. A missing value in one of these string columns is stored as `""`, because a Kusto string cannot be null, and `read` returns it as null.
+The types are JSON in the table's docstring, and `read` returns them in `columns`.
 
-Kusto's other types change some values without an error. `decimal` stores `NaN` as null, drops trailing zeros and cuts digits past 34. `datetime` stores `infinity` and years past 9999 as null. Convert in KQL when every value fits: `todecimal(total)`.
+| Type | Kusto column |
+| --- | --- |
+| `decimal` with a size up to 34 digits | `decimal` |
+| `decimal` with a larger size or none | `string`, the exact text |
+| `timestamptz`, `timestamp`, `date` | `datetime`, in UTC |
+| `uuid` | `guid` |
+
+A decimal's size comes from the source column, such as Postgres `numeric(12,2)`, or from the asset's `schema`: `{ name: "total", type: "decimal", precision: 12, scale: 2 }`.
+
+A value the column cannot hold, such as `infinity`, `NaN` or year 12026, fails the run with an error that names the column. Cast that column to text in the source query to store such values.
+
+`query` returns a `datetime` as `timestamptz` text and a `decimal` as text without its size, so declare the size in the `schema` of a model that selects one. A missing value in a `string` decimal column is stored as `""`, because a Kusto string cannot be null, and `read` returns it as null.
 
 ## Permissions
 

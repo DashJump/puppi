@@ -73,6 +73,19 @@ String columns are `LONGTEXT`. JSON columns come back parsed on MySQL 8, PlanetS
 
 ## Column types
 
-A `decimal`, `timestamptz`, `timestamp`, `date` or `uuid` column is `LONGTEXT` and holds the exact text. The type is the column's comment, and `read` returns it in `columns`. `query` returns the text without the types.
+Each of these columns has its type as the column's comment, and `read` returns the types in `columns`.
 
-MySQL's own types change some values. `DECIMAL` pads `10.50` to the column's scale, rounds digits past it and rejects `NaN`. `DATETIME(6)` rejects `infinity` and years past 9999. Cast in SQL when every value fits: `CAST(total AS DECIMAL(20, 2))`.
+| Type | MySQL column |
+| --- | --- |
+| `decimal` with a size up to `(65,30)` | `DECIMAL(p,s)` |
+| `decimal` with a larger size or none | `LONGTEXT`, the exact text |
+| `timestamptz` | `DATETIME(6)`, in UTC |
+| `timestamp` | `DATETIME(6)` |
+| `date` | `DATE` |
+| `uuid` | `LONGTEXT` |
+
+A decimal's size comes from the source column, such as Postgres `numeric(12,2)`, or from the asset's `schema`: `{ name: "total", type: "decimal", precision: 12, scale: 2 }`.
+
+A value the column cannot hold, such as `infinity`, `NaN` or year 12026, fails the run with an error that names the column. Cast that column to text in the source query to store such values.
+
+`query` and `read` return `DATE`, `DATETIME` and `DECIMAL` columns as text, because a JavaScript number or `Date` rounds them. A zero date such as `0000-00-00` is null. An expression such as `MAX(at)` over a `timestamptz` column comes back as a `timestamp`, still in UTC.

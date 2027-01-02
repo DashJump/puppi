@@ -2,12 +2,16 @@
 
 import {
   baseType,
+  columnsOf,
   commitStorageRef,
+  fitsNative,
   isPageKey,
+  nativeRows,
   PAGE_MARK,
   pageIndexRef,
   pageStorageRef,
   RowDigest,
+  typeName,
   withColumns,
 } from "@puppi/adapter-storage";
 import {
@@ -24,6 +28,7 @@ import {
 import snowflake, { type Binds, type Connection } from "snowflake-sdk";
 
 import connector from "./define.js";
+import { typedRows } from "./rows.js";
 
 export default connector;
 
@@ -45,8 +50,8 @@ export interface SnowflakeConnectionOptions {
 
 /** A connection that runs one statement at a time. */
 export interface SnowflakeSession {
-  /** Runs one statement and returns its rows. */
-  execute(sql: string, binds?: readonly unknown[]): Promise<Record<string, unknown>[]>;
+  /** Runs one statement and returns its rows, with the types of its decimal and date columns. */
+  execute(sql: string, binds?: readonly unknown[]): Promise<Rows>;
   /** Closes the session. */
   close(): Promise<void>;
 }
@@ -95,7 +100,7 @@ export class Client implements Destination {
     rows: Row[] | AsyncIterable<Row[]>,
     options: WriteOptions = {},
   ): Promise<WriteResult> {
-    const digest = new RowDigest(options.columns);
+    const digest = new RowDigest(options.columns, holds);
 
     if (isAsyncBatches(rows)) return this.writeStream(storageRef, rows, digest);
 
@@ -108,10 +113,13 @@ export class Client implements Destination {
     );
   }
 
-  /** Runs a statement. Bind placeholders are `?`. */
+  /**
+   * Runs a statement. Bind placeholders are `?`. A decimal, date or timestamp
+   * is its exact text, and the array's `columns` name the type.
+   */
   @read
   @write
-  async query(sql: string, params: unknown[] = []): Promise<Row[]> {
+  async query(sql: string, params: unknown[] = []): Promise<Rows> {
     return this.execute(sql, params);
   }
 
@@ -126,7 +134,7 @@ export class Client implements Destination {
       [schema, table],
     );
 
-    return withColumns(rows, columns as unknown as Column[]);
+    return nativeRows(rows, columns as unknown as Column[]);
   }
 
   /**
@@ -196,7 +204,7 @@ export class Client implements Destination {
     const observed = digest.schema();
     const columns =
       observed.length > 0
-        ? observed.map((column) => `${quote(column.name)} ${sqlType(column.type)}`).join(", ")
+        ? observed.map((column) => `${quote(column.name)} ${sqlType(column)}`).join(", ")
         : `${quote("_empty")} BOOLEAN`;
 
     try {
@@ -246,9 +254,7 @@ export class Client implements Destination {
   private async insertRows(target: string, columns: Column[], rows: readonly Row[]): Promise<void> {
     const names = columns.map((column) => quote(column.name)).join(", ");
     const projected = columns
-      .map((column, index) =>
-        baseType(column.type) === "json" ? `PARSE_JSON(COLUMN${index + 1})` : `COLUMN${index + 1}`,
-      )
+      .map((column, index) => parsed(column, `COLUMN${index + 1}`))
       .join(", ");
     const width = columns.length;
     const perStatement = Math.max(1, Math.floor(MAX_EXPRESSIONS / width));
@@ -343,11 +349,11 @@ export class Client implements Destination {
     );
   }
 
-  private async execute(sql: string, binds: readonly unknown[] = []): Promise<Row[]> {
+  private async execute(sql: string, binds: readonly unknown[] = []): Promise<Rows> {
     const session = await this.session();
     const rows = await session.execute(sql, binds);
 
-    return rows.map(normalizeRow);
+    return withColumns(rows.map(normalizeRow), columnsOf(rows) ?? []);
   }
 
   private session(): Promise<SnowflakeSession> {
@@ -492,8 +498,52 @@ function informationSchema(database: string | undefined, view: "COLUMNS" | "TABL
     : `${quote(database)}.INFORMATION_SCHEMA.${view}`;
 }
 
-function sqlType(declared: string): string {
-  switch (baseType(declared)) {
+/** `NUMBER(38,37)` is the widest. A decimal of a larger or unknown size stays text. */
+function isNative({ type, precision, scale = 0 }: Column): boolean {
+  switch (baseType(type)) {
+    case "decimal":
+      return precision !== undefined && precision <= 38 && scale <= 37;
+    case "timestamptz":
+    case "timestamp":
+    case "date":
+      return true;
+    default:
+      return false;
+  }
+}
+
+function holds(column: Column, value: string): boolean {
+  return !isNative(column) || fitsNative(column, value, 9);
+}
+
+/**
+ * The bind, converted to its column's type. Binds are text, and the format a
+ * session sets for dates would otherwise decide how that text is read.
+ */
+function parsed(column: Column, bind: string): string {
+  switch (baseType(column.type)) {
+    case "json":
+      return `PARSE_JSON(${bind})`;
+    case "decimal":
+      return isNative(column)
+        ? `TO_NUMBER(${bind}, ${column.precision}, ${column.scale ?? 0})`
+        : bind;
+    case "timestamptz":
+      return `TO_TIMESTAMP_TZ(${bind}, 'AUTO')`;
+    case "timestamp":
+      return `TO_TIMESTAMP_NTZ(${bind}, 'AUTO')`;
+    case "date":
+      return `TO_DATE(${bind}, 'AUTO')`;
+    default:
+      return bind;
+  }
+}
+
+/** The comment keeps the type for `read`. */
+function sqlType(column: Column): string {
+  const comment = `COMMENT '${typeName(column)}'`;
+
+  switch (baseType(column.type)) {
     case "integer":
       return "NUMBER(38,0)";
     case "float":
@@ -502,14 +552,18 @@ function sqlType(declared: string): string {
       return "BOOLEAN";
     case "json":
       return "VARIANT";
-    // NUMBER and the timestamp types round or reject some values, so the text is
-    // stored as it is. The comment keeps the type for `read`.
     case "decimal":
+      return isNative(column)
+        ? `NUMBER(${column.precision},${column.scale ?? 0}) ${comment}`
+        : `VARCHAR ${comment}`;
     case "timestamptz":
+      return `TIMESTAMP_TZ(9) ${comment}`;
     case "timestamp":
+      return `TIMESTAMP_NTZ(9) ${comment}`;
     case "date":
+      return `DATE ${comment}`;
     case "uuid":
-      return `VARCHAR COMMENT '${baseType(declared)}'`;
+      return `VARCHAR ${comment}`;
     default:
       return "VARCHAR";
   }
@@ -518,7 +572,17 @@ function sqlType(declared: string): string {
 function toParam(column: Column, value: unknown): unknown {
   if (value === undefined || value === null) return null;
 
-  return baseType(column.type) === "json" ? JSON.stringify(value) : value;
+  switch (baseType(column.type)) {
+    case "json":
+      return JSON.stringify(value);
+    // Snowflake detects the ISO form, with a full offset.
+    case "timestamptz":
+      return (value as string).replace(" ", "T").replace("+00", "+00:00");
+    case "timestamp":
+      return (value as string).replace(" ", "T");
+    default:
+      return value;
+  }
 }
 
 function errorCode(error: unknown): string | undefined {
@@ -551,18 +615,21 @@ function runStatement(
   connection: Connection,
   sql: string,
   binds: readonly unknown[],
-): Promise<Record<string, unknown>[]> {
+): Promise<Rows> {
   return new Promise((resolve, reject) => {
     connection.execute({
       sqlText: sql,
+      // As a number, `NUMBER(12,2)` rounds.
+      fetchAsString: ["Number"],
       ...(binds.length > 0 ? { binds: binds as Binds } : {}),
-      complete(error, _statement, rows) {
+      complete(error, statement, rows) {
         if (error) {
           reject(error);
           return;
         }
 
-        resolve((rows ?? []) as Record<string, unknown>[]);
+        // A statement that returns no rows has no columns.
+        resolve(rows ? typedRows(rows as Row[], statement.getColumns() ?? []) : []);
       },
     });
   });

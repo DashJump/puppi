@@ -4,7 +4,8 @@
 
 import { Buffer } from "node:buffer";
 
-import type { Row } from "@puppi/sdk";
+import { nativeRows } from "@puppi/adapter-storage";
+import type { Column, Row, Rows } from "@puppi/sdk";
 import {
   Client,
   ClientRequestProperties,
@@ -31,7 +32,7 @@ export interface IngestBatch {
 
 /** What `Client` calls. Tests pass a fake. The real one is `sdkDriver`. */
 export interface KustoDriver {
-  query(database: string, kql: string): Promise<Row[]>;
+  query(database: string, kql: string): Promise<Rows>;
   management(database: string, command: string): Promise<Row[]>;
   ingest(batch: IngestBatch): Promise<void>;
   close(): Promise<void>;
@@ -87,7 +88,7 @@ export function sdkDriver(config: KustoConfig, clientSecret: string): KustoDrive
   const ingest = new StreamingIngestClient(kustoConnection(config, clientSecret));
 
   return {
-    query(database: string, kql: string): Promise<Row[]> {
+    query(database: string, kql: string): Promise<Rows> {
       return rowsFrom(queries.execute(database, kql, requestProperties()));
     },
     management(database: string, command: string): Promise<Row[]> {
@@ -122,20 +123,35 @@ function ingestionProperties(batch: IngestBatch): IngestionProperties {
   });
 }
 
-async function rowsFrom(pending: Promise<KustoResponseDataSet>): Promise<Row[]> {
+async function rowsFrom(pending: Promise<KustoResponseDataSet>): Promise<Rows> {
   return rowsFromResponse(await pending);
 }
 
-export function rowsFromResponse(response: KustoResponseDataSet): Row[] {
+/** A `datetime` is UTC and keeps seven digits of a second. A `Date` would keep three. */
+const COLUMN_TYPES = new Map([
+  ["datetime", "timestamptz"],
+  ["decimal", "decimal"],
+]);
+
+export function rowsFromResponse(response: KustoResponseDataSet): Rows {
   const table = response.primaryResults[0];
 
   if (!table) return [];
+
+  // The client types this as returning a `Date`, but passes the value through.
+  table.dateTimeParser = ((value: string) => value) as unknown as typeof table.dateTimeParser;
 
   const rows: Row[] = [];
 
   for (const row of table.rows()) rows.push(row.toJSON());
 
-  return rows;
+  const columns = table.columns.flatMap(({ name, type }): Column[] => {
+    const found = COLUMN_TYPES.get(type?.toLowerCase() ?? "");
+
+    return name && found ? [{ name, type: found }] : [];
+  });
+
+  return nativeRows(rows, columns);
 }
 
 function required(config: Record<string, unknown>, key: string): string {

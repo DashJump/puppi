@@ -40,7 +40,23 @@ const rows = await client.query(
 
 An integer that fits in a safe JavaScript integer comes back as a number. A wider `INT64` comes back as a decimal string. JSON columns come back as parsed JSON. A `Date` written in a JSON column comes back as its ISO string.
 
-A `decimal`, `timestamptz`, `timestamp`, `date` or `uuid` column is a `STRING` and holds the exact text. The type is the column's description, and `read` returns it in `columns`. `query` returns the text without the types. BigQuery's own types change some values: `NUMERIC` and `BIGNUMERIC` drop trailing zeros and have no `NaN`, and `TIMESTAMP` stops at year 9999. Cast in SQL when every value fits: `CAST(total AS NUMERIC)`.
+Each of these columns has its type as the column's description, and `read` returns the types in `columns`.
+
+| Type | BigQuery column |
+| --- | --- |
+| `decimal` with up to 29 digits before the point and 9 after | `NUMERIC(p,s)` |
+| `decimal` with up to 38 digits before the point and 38 after | `BIGNUMERIC(p,s)` |
+| `decimal` with a larger size or none | `STRING`, the exact text |
+| `timestamptz` | `TIMESTAMP` |
+| `timestamp` | `DATETIME` |
+| `date` | `DATE` |
+| `uuid` | `STRING` |
+
+A decimal's size comes from the source column, such as Postgres `numeric(12,2)`, or from the asset's `schema`: `{ name: "total", type: "decimal", precision: 12, scale: 2 }`.
+
+A value the column cannot hold, such as `infinity`, `NaN` or year 12026, fails the run with an error that names the column. Cast that column to text in the source query to store such values.
+
+`query` and `read` return these columns as text, because a JavaScript number or `Date` rounds them. A `query` result has no decimal size, so declare one in the `schema` of a model that selects a `NUMERIC` column. A `query` column with only nulls has no type.
 
 An empty write creates the table with one column, `_empty` BOOL, and zero rows. The next write replaces that table.
 
